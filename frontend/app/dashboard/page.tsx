@@ -58,7 +58,7 @@ function formatHistoryLabel(iso: string, period: FxRateHistoryPeriod): string {
 }
 
 function mapRemittanceStatus(status: string): TxStatus {
-  if (status === "PENDING" || status === "FUNDED" || status === "PROCESSING") return "processing"
+  if (status === "PENDING" || status === "FUNDED" || status === "PROCESSING" || status === "MANUAL_REVIEW") return "processing"
   if (status === "FAILED" || status === "REFUND_FAILED") return "failed"
   if (status === "CANCELED") return "canceled"
   if (status === "REFUNDED") return "refunded"

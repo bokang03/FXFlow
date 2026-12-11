@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fxflow.domain.companypool.errorcode.PoolErrorCode;
@@ -109,6 +110,64 @@ class RemittanceRefundServiceTest {
         assertThat(annualUsage.getAnnualUsedUsd()).isEqualByComparingTo(new BigDecimal("263.48"));
         assertThat(remittanceTransaction.getStatus()).isEqualTo(TransferStatus.REFUND_FAILED);
         assertThat(remittanceTransaction.getFailureReason()).isEqualTo("환불 처리 실패");
+    }
+
+    @Test
+    @DisplayName("환불 가드: 이미 지급 완료(COMPLETED)된 거래는 환불하지 않는다")
+    void refundAfterPayoutFailure_skipsWhenAlreadyCompleted() {
+        // given: 지급 커밋은 됐지만 애플리케이션에는 예외로 돌아온 모호한 커밋 상황
+        Long transferId = 10L;
+        RemittanceTransaction remittanceTransaction = createFundedTransaction(transferId);
+        remittanceTransaction.complete(40L);
+
+        when(remittanceTransactionRepository.findByIdForUpdate(transferId))
+                .thenReturn(Optional.of(remittanceTransaction));
+
+        // when
+        remittanceRefundService.refundAfterPayoutFailure(transferId, new RuntimeException("commit 응답 유실"));
+
+        // then
+        verifyNoInteractions(companyPoolService, mockBankAccountService, userAnnualUsageRepository);
+        assertThat(remittanceTransaction.getStatus()).isEqualTo(TransferStatus.COMPLETED);
+    }
+
+    @Test
+    @DisplayName("환불 가드: 이미 환불 완료(FAILED)된 거래는 다시 환불하지 않는다")
+    void refundAfterPayoutFailure_skipsWhenAlreadyFailed() {
+        // given
+        Long transferId = 10L;
+        RemittanceTransaction remittanceTransaction = createFundedTransaction(transferId);
+        remittanceTransaction.fail("이전 환불 완료");
+
+        when(remittanceTransactionRepository.findByIdForUpdate(transferId))
+                .thenReturn(Optional.of(remittanceTransaction));
+
+        // when
+        remittanceRefundService.refundAfterPayoutFailure(transferId, new RuntimeException("중복 호출"));
+
+        // then
+        verifyNoInteractions(companyPoolService, mockBankAccountService, userAnnualUsageRepository);
+        assertThat(remittanceTransaction.getStatus()).isEqualTo(TransferStatus.FAILED);
+        assertThat(remittanceTransaction.getFailureReason()).isEqualTo("이전 환불 완료");
+    }
+
+    @Test
+    @DisplayName("환불 실패 기록 가드: FUNDED가 아닌 거래는 REFUND_FAILED로 덮어쓰지 않는다")
+    void markRefundFailed_skipsWhenNotFunded() {
+        // given
+        Long transferId = 10L;
+        RemittanceTransaction remittanceTransaction = createFundedTransaction(transferId);
+        remittanceTransaction.complete(40L);
+
+        when(remittanceTransactionRepository.findByIdForUpdate(transferId))
+                .thenReturn(Optional.of(remittanceTransaction));
+
+        // when
+        remittanceRefundService.markRefundFailed(transferId, new RuntimeException("환불 실패"));
+
+        // then
+        verifyNoInteractions(userAnnualUsageRepository);
+        assertThat(remittanceTransaction.getStatus()).isEqualTo(TransferStatus.COMPLETED);
     }
 
     private RemittanceTransaction createFundedTransaction(Long transferId) {
