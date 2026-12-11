@@ -214,7 +214,7 @@ function TransactionsContent() {
           const dataList = res && res.data ? res.data : (Array.isArray(res) ? res : [])
           let mapped: Transaction[] = dataList.map((tx: any) => {
             let status: TxStatus = "completed"
-            if (tx.status === "PENDING" || tx.status === "FUNDED" || tx.status === "PROCESSING") {
+            if (tx.status === "PENDING" || tx.status === "FUNDED" || tx.status === "PROCESSING" || tx.status === "MANUAL_REVIEW") {
               status = "processing"
             } else if (tx.status === "FAILED" || tx.status === "REFUND_FAILED") {
               status = "failed"

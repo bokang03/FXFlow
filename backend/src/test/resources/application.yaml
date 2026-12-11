@@ -54,3 +54,7 @@ fxrate:
 logging:
   level:
     org.hibernate.SQL: DEBUG
+
+remittance:
+  payout-recovery:
+    enabled: false   # 테스트에서는 지급 복구 스케줄러를 끄고 서비스를 직접 호출해 검증한다

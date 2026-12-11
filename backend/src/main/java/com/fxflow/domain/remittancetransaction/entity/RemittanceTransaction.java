@@ -2,12 +2,14 @@ package com.fxflow.domain.remittancetransaction.entity;
 
 import com.fxflow.domain.remittancetransaction.enums.TransferStatus;
 import com.fxflow.global.entity.BaseEntity;
+import com.fxflow.global.util.KstClock;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "remittance_transactions", indexes = {
@@ -92,6 +94,26 @@ public class RemittanceTransaction extends BaseEntity {
 
     @Column(name = "failure_reason", columnDefinition = "TEXT")
     private String failureReason;
+
+    /**
+     * 입금 확인(FUNDED) 시각(KST). 지급 복구 스케줄러가 유예 시간을 계산하는 기준이다.
+     * BaseEntity.updatedAt은 JVM 기본 타임존을 따르므로 KstClock과 섞어 비교하지 않기 위해 별도로 둔다.
+     */
+    @Column(name = "funded_at")
+    private LocalDateTime fundedAt;
+
+    /**
+     * 지급 복구 스케줄러가 이 거래의 지급을 재시도한 횟수.
+     * 기존 행에도 안전하게 컬럼이 추가되도록 DB 기본값 0을 둔다.
+     */
+    @Column(name = "payout_attempt_count", nullable = false, columnDefinition = "integer default 0")
+    private int payoutAttemptCount = 0;
+
+    /**
+     * 지급 복구 스케줄러가 마지막으로 재시도를 선점한 시각(KST).
+     */
+    @Column(name = "last_payout_attempt_at")
+    private LocalDateTime lastPayoutAttemptAt;
 
     private RemittanceTransaction(
             Long userId,
@@ -246,6 +268,7 @@ public class RemittanceTransaction extends BaseEntity {
     public void fund(Long sourceMockAccountId) {
         this.sourceMockAccountId = sourceMockAccountId;
         this.status = TransferStatus.FUNDED;
+        this.fundedAt = KstClock.now();
     }
 
     public void startProcessing() {

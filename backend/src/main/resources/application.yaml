@@ -1,6 +1,10 @@
 spring:
   application:
     name: fxflow
+  task:
+    scheduling:
+      pool:
+        size: 4   # 환율 수집·예약·송금 만료·지급 복구 스케줄러가 단일 스레드에서 서로 막지 않도록
   config:
     import: "optional:classpath:application-secret.yaml"
   datasource:
@@ -65,3 +69,11 @@ management:
     distribution:
       percentiles-histogram:
         http.server.requests: true
+
+remittance:
+  payout-recovery:
+    enabled: true
+    fixed-delay-ms: 60000       # 복구 스케줄러 실행 주기
+    grace-period-seconds: 120   # 입금 확인 후(및 직전 재시도 후) 이 시간이 지나야 복구 대상
+    max-attempts: 5             # 재시도 상한. 넘으면 MANUAL_REVIEW
+    batch-size: 50

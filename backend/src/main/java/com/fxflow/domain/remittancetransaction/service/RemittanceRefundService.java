@@ -41,6 +41,17 @@ public class RemittanceRefundService {
                         RemittanceTransactionErrorCode.REMITTANCE_TRANSACTION_NOT_FOUND
                 ));
 
+        // 지급 트랜잭션의 커밋 결과가 모호하게 예외로 돌아오거나(커밋은 됐는데 커넥션이 끊긴 경우),
+        // 복구 스케줄러와 정상 경로가 겹쳐도 이미 지급/환불된 거래를 다시 환불하지 않도록 FUNDED일 때만 처리한다.
+        if (remittanceTransaction.getStatus() != TransferStatus.FUNDED) {
+            log.warn(
+                    "해외송금 환불 스킵. FUNDED 상태가 아니므로 환불하지 않습니다. transferId={}, status={}",
+                    transferId,
+                    remittanceTransaction.getStatus()
+            );
+            return;
+        }
+
         String failureReason = cause.getMessage();
         String refundJournalId = remittanceTransaction.getJournalId();
         BigDecimal refundAmount = remittanceTransaction.getAmountKrw().add(remittanceTransaction.getFeeAmount());
@@ -79,6 +90,16 @@ public class RemittanceRefundService {
                 .orElseThrow(() -> new BusinessException(
                         RemittanceTransactionErrorCode.REMITTANCE_TRANSACTION_NOT_FOUND
                 ));
+
+        // 환불 실패 기록은 아직 지급도 환불도 되지 않은(FUNDED) 거래에만 남긴다.
+        if (remittanceTransaction.getStatus() != TransferStatus.FUNDED) {
+            log.warn(
+                    "해외송금 환불 실패 기록 스킵. FUNDED 상태가 아닙니다. transferId={}, status={}",
+                    transferId,
+                    remittanceTransaction.getStatus()
+            );
+            return;
+        }
 
         releaseReservedAnnualLimit(remittanceTransaction);
         remittanceTransaction.refundFailed(cause.getMessage());

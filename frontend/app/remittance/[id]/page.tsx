@@ -79,7 +79,7 @@ export default function RemittanceTrackingPage({ params }: { params: Promise<{ i
   }, [transferId])
 
   useEffect(() => {
-    if (!transfer || ["COMPLETED", "FAILED", "REFUND_FAILED", "CANCELED"].includes(transfer.status)) {
+    if (!transfer || ["COMPLETED", "FAILED", "REFUND_FAILED", "MANUAL_REVIEW", "CANCELED"].includes(transfer.status)) {
       return
     }
 
@@ -121,7 +121,7 @@ export default function RemittanceTrackingPage({ params }: { params: Promise<{ i
   const stageIndex = useMemo(() => {
     if (transfer) {
       if (transfer.status === "COMPLETED") return STAGES.length
-      if (transfer.status === "PROCESSING" || transfer.status === "FUNDED") return 1
+      if (transfer.status === "PROCESSING" || transfer.status === "FUNDED" || transfer.status === "MANUAL_REVIEW") return 1
       return 0
     }
 
