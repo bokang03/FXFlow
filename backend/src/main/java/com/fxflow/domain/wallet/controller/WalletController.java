@@ -43,7 +43,8 @@ public class WalletController {
             @RequestParam(required = false) LocalDate from,
             @RequestParam(required = false) LocalDate to
     ){
-        Pageable pageable = PageRequest.of(page, size, org.springframework.data.domain.Sort.by("createdAt").descending());
+        // createdAt이 같은 행이 페이지 경계에서 중복되거나 빠지지 않도록 id로 순서를 고정한다.
+        Pageable pageable = PageRequest.of(page, size, org.springframework.data.domain.Sort.by("createdAt", "id").descending());
         TransactionHistoryResponse res = walletService.getTransactionHistory(userId, currency, type, from, to, pageable);
         return ResponseEntity.ok(res);
     }

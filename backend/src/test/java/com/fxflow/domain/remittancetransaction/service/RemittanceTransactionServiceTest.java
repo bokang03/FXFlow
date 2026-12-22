@@ -54,8 +54,10 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -962,14 +964,17 @@ class RemittanceTransactionServiceTest {
         RemittanceTransaction remittanceTransaction = createPendingTransaction(userId, transferId);
         Recipient recipient = createRecipient(userId);
 
-        when(remittanceTransactionRepository.findByUserId(eq(userId), any(PageRequest.class)))
+        ReflectionTestUtils.setField(recipient, "id", remittanceTransaction.getRecipientId());
+
+        when(remittanceTransactionRepository.findHistory(
+                eq(userId), eq(EnumSet.allOf(TransferStatus.class)), isNull(), isNull(), any(PageRequest.class)))
                 .thenReturn(new PageImpl<>(List.of(remittanceTransaction), PageRequest.of(0, 20), 1));
-        when(recipientRepository.findById(remittanceTransaction.getRecipientId()))
-                .thenReturn(Optional.of(recipient));
+        when(recipientRepository.findAllById(Set.of(remittanceTransaction.getRecipientId())))
+                .thenReturn(List.of(recipient));
 
         // when
         RemittanceTransactionPageResponse response =
-                remittanceTransactionService.getTransfers(userId, 0, 20);
+                remittanceTransactionService.getTransfers(userId, null, null, null, 0, 20);
 
         // then
         assertThat(response.data()).hasSize(1);

@@ -11,6 +11,7 @@ import { useAdminTransactions } from "@/hooks/useAdminTransactions"
 import type { AdminTransactionItem } from "@/lib/api"
 import { formatCurrency } from "@/lib/fx-data"
 import type { CurrencyCode } from "@/lib/fx-data"
+import { cn } from "@/lib/utils"
 
 const TRIGGER_LABEL: Record<string, string> = {
   AUTO: "자동",
@@ -264,7 +265,7 @@ export default function AdminTransactionsPage() {
   const [page, setPage] = useState(0)
   const PAGE_SIZE = 30
 
-  const { data, loading, error } = useAdminTransactions({
+  const { items, totalPages, loading, isPlaceholder, error, retry } = useAdminTransactions({
     page,
     size: PAGE_SIZE,
     from: appliedFrom,
@@ -284,8 +285,6 @@ export default function AdminTransactionsPage() {
     setAppliedFrom("")
     setAppliedTo("")
   }
-
-  const totalPages = data?.totalPages ?? 1
 
   return (
     <AdminShell title="전체 거래내역" active="/admin/transactions">
@@ -322,11 +321,21 @@ export default function AdminTransactionsPage() {
           <Separator />
 
           {error ? (
-            <div className="py-16 text-center text-sm text-destructive">{error}</div>
+            <div className="flex flex-col items-center gap-3 py-16 text-center text-sm text-destructive">
+              <p>{error}</p>
+              <Button size="sm" variant="outline" onClick={retry}>
+                다시 시도
+              </Button>
+            </div>
           ) : loading ? (
             <div className="py-16 text-center text-sm text-muted-foreground">불러오는 중...</div>
           ) : (
-            <TransactionTable items={data?.data ?? []} />
+            <div
+              className={cn("transition-opacity", isPlaceholder && "opacity-50")}
+              aria-busy={isPlaceholder}
+            >
+              <TransactionTable items={items} />
+            </div>
           )}
 
           {!loading && !error && totalPages > 1 && (

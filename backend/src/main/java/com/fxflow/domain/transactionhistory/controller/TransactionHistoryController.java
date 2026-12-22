@@ -36,7 +36,7 @@ public class TransactionHistoryController {
             @RequestParam(required = false) LocalDate from,
             @RequestParam(required = false) LocalDate to
     ) {
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt", "id").descending());
         UnifiedTransactionHistoryResponse response = transactionHistoryService.getTransactionHistory(
                 userId,
                 currency,

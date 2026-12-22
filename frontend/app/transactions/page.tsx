@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useMemo, useState, useEffect } from "react"
+import { Suspense, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Send, ExternalLink } from "lucide-react"
 import Link from "next/link"
@@ -20,6 +20,8 @@ import { formatKRW, formatCurrency, type CurrencyCode } from "@/lib/fx-data"
 import { apiRequest } from "@/lib/api"
 import { LoadFailed } from "@/components/app/service-notice"
 import { useRequireKyc } from "@/lib/use-require-kyc"
+import { cn } from "@/lib/utils"
+import { usePagedQuery, type PagedResult } from "@/hooks/use-paged-query"
 
 const typeMeta: Record<TxType, { label: string; icon: typeof ArrowDownLeft }> = {
   deposit: { label: "입금", icon: ArrowDownLeft },
@@ -55,6 +57,169 @@ function hasValidAmount(amount: number | undefined): amount is number {
   return amount !== undefined && Number.isFinite(amount)
 }
 
+const walletTypeParams: Partial<Record<TxType, string>> = {
+  deposit: "CHARGE",
+  withdraw: "WITHDRAW",
+  exchange: "EXCHANGE",
+  transfer: "TRANSFER",
+}
+
+// 화면의 상태 하나가 서버 상태 여러 개를 묶는다. 서버에는 '환불됨'에 해당하는 상태가 없다.
+const remittanceStatusParams: Record<TxStatus, string[]> = {
+  completed: ["COMPLETED"],
+  processing: ["PENDING", "FUNDED", "PROCESSING", "MANUAL_REVIEW"],
+  failed: ["FAILED", "REFUND_FAILED"],
+  refunded: [],
+  canceled: ["CANCELED"],
+}
+
+interface HistoryFilter {
+  fromDate: string
+  toDate: string
+  walletType: TxType | "all"
+  remitStatus: TxStatus | "all"
+}
+
+function pageParams(page: number, { fromDate, toDate }: HistoryFilter) {
+  const params = new URLSearchParams({ page: String(page), size: String(PAGE_SIZE) })
+  if (fromDate) params.set("from", fromDate)
+  if (toDate) params.set("to", toDate)
+  return params
+}
+
+async function fetchWalletPage(page: number, filter: HistoryFilter): Promise<PagedResult<Transaction>> {
+  const params = pageParams(page, filter)
+  const type = filter.walletType === "all" ? undefined : walletTypeParams[filter.walletType]
+  if (type) params.set("type", type)
+
+  const res = await apiRequest<{ totalCount: number; transactionResponseList: any[] }>(
+    "GET",
+    `/api/v1/wallets/transactions?${params}`
+  )
+  return {
+    items: toWalletTransactions((res.transactionResponseList || []).filter(Boolean)),
+    total: res.totalCount || 0,
+  }
+}
+
+async function fetchRemittancePage(page: number, filter: HistoryFilter): Promise<PagedResult<Transaction>> {
+  const params = pageParams(page, filter)
+  if (filter.remitStatus !== "all") {
+    const statuses = remittanceStatusParams[filter.remitStatus]
+    if (statuses.length === 0) return { items: [], total: 0 }
+    params.set("status", statuses.join(","))
+  }
+
+  const res = await apiRequest<{ totalElements: number; data: any[] }>("GET", `/api/v1/transfers?${params}`)
+  return { items: res.data.map(toRemittanceTransaction), total: res.totalElements }
+}
+
+function toWalletTransactions(rawList: any[]): Transaction[] {
+  const exchangeCounts: Record<string, number> = {}
+
+  return rawList.map((tx) => {
+    let direction = tx.direction
+    let currency = tx.currency
+
+    // Fallback for exchanges if backend has not been restarted to return direction/currency
+    if (tx.type === "EXCHANGE" && (!direction || !currency)) {
+      const count = exchangeCounts[tx.journalId] || 0
+      exchangeCounts[tx.journalId] = count + 1
+      
+      if (count % 2 === 0) {
+        direction = "DEBIT"
+        currency = tx.fromCurrency || "KRW"
+      } else {
+        direction = "CREDIT"
+        currency = tx.toCurrency || "USD"
+      }
+    }
+
+    const isCredit = direction === "CREDIT"
+    const amountSign = isCredit ? 1 : -1
+    
+    let txType: TxType = "transfer"
+    let title = ""
+    let amountKRW = Number(tx.amount || 0) * amountSign
+    let fromCurrency: CurrencyCode | undefined = undefined
+    let toCurrency: CurrencyCode | undefined = currency as CurrencyCode
+    let rate: number | undefined = undefined
+    let fee: number | undefined = undefined
+    let detailStr = tx.memo || undefined
+
+    if (tx.type === "CHARGE") {
+      txType = "deposit"
+      title = "KRW 입금"
+      detailStr = "모의계좌 입금"
+    } else if (tx.type === "WITHDRAW") {
+      txType = "withdraw"
+      title = "KRW 출금"
+      detailStr = "모의계좌 출금"
+    } else if (tx.type === "EXCHANGE") {
+      txType = "exchange"
+      title = `${tx.fromCurrency} → ${tx.toCurrency} 환전`
+      
+      // For exchanges, use toAmount or fromAmount depending on direction
+      amountKRW = direction === "CREDIT" ? Number(tx.toAmount) : -Number(tx.fromAmount)
+      fromCurrency = tx.fromCurrency as CurrencyCode
+      toCurrency = tx.toCurrency as CurrencyCode
+      rate = Number(tx.exchangeRate)
+      fee = Number(tx.feeAmount)
+    } else if (tx.type === "TRANSFER") {
+      txType = "transfer"
+      title = `이체 (${isCredit ? "받음" : "보냄"})`
+      detailStr = tx.counterpartyEmail ? `${isCredit ? "보낸이" : "받는이"}: ${tx.counterpartyEmail}` : tx.memo
+    }
+
+    return {
+      id: `w-${tx.journalId || Math.random()}-${currency || "KRW"}`,
+      journalId: tx.journalId,
+      type: txType,
+      title,
+      amountKRW,
+      fromCurrency,
+      toCurrency,
+      rate,
+      fee,
+      status: "completed" as TxStatus,
+      createdAt: tx.createdAt,
+      detail: detailStr,
+      fromAmount: tx.type === "EXCHANGE" ? Number(tx.fromAmount) : undefined,
+      toAmount: tx.type === "EXCHANGE" ? Number(tx.toAmount) : undefined
+    }
+  })
+}
+
+function toRemittanceTransaction(tx: any): Transaction {
+  let status: TxStatus = "completed"
+  if (tx.status === "PENDING" || tx.status === "FUNDED" || tx.status === "PROCESSING" || tx.status === "MANUAL_REVIEW") {
+    status = "processing"
+  } else if (tx.status === "FAILED" || tx.status === "REFUND_FAILED") {
+    status = "failed"
+  } else if (tx.status === "CANCELED") {
+    status = "canceled"
+  } else if (tx.status === "REFUNDED") {
+    status = "refunded"
+  }
+
+  return {
+    id: `r-${tx.transferId}`,
+    journalId: tx.journalId,
+    type: "remittance" as TxType,
+    title: `해외송금 · ${tx.recipientName}`,
+    amountKRW: -(Number(tx.sendAmount) + Number(tx.feeAmount ?? 0)),
+    fromCurrency: tx.sendCurrency as CurrencyCode,
+    toCurrency: tx.receiveCurrency as CurrencyCode,
+    rate: tx.appliedRate,
+    fee: Number(tx.feeAmount),
+    status,
+    createdAt: tx.createdAt,
+    detail: `${tx.recipientBankName} · ${tx.recipientName}`,
+    fromAmount: Number(tx.sendAmount),
+    toAmount: Number(tx.receiveAmount)
+  }
+}
+
 export default function TransactionsPage() {
   return (
     <Suspense fallback={<TransactionsFallback />}>
@@ -81,229 +246,63 @@ function TransactionsContent() {
   const [activeTab, setActiveTab] = useState<"wallet" | "remittance">(
     () => (requestedTab === "remittance" ? "remittance" : "wallet")
   )
-  const [transactions, setTransactions] = useState<Transaction[]>([])
-  const [loading, setLoading] = useState(true)
-  const [loadFailed, setLoadFailed] = useState(false)
-  const [reloadKey, setReloadKey] = useState(0)
   const [fromDate, setFromDate] = useState("")
   const [toDate, setToDate] = useState("")
   const [walletType, setWalletType] = useState<TxType | "all">("all")
   const [remitStatus, setRemitStatus] = useState<TxStatus | "all">("all")
   const [detail, setDetail] = useState<Transaction | null>(null)
-  const [currentPage, setCurrentPage] = useState(1)
-  const [totalCount, setTotalCount] = useState(0)
-  const [remittanceRefreshKey, setRemittanceRefreshKey] = useState(0)
-  const [remittanceRedirectRetryCount, setRemittanceRedirectRetryCount] = useState(0)
+
+  const filterKey = [activeTab, fromDate, toDate, activeTab === "wallet" ? walletType : remitStatus].join("|")
+  // 탭이나 필터가 바뀌면 1페이지로 돌아간다. 이펙트로 되돌리면 이전 페이지 번호로 한 번 더 조회하므로 렌더링 중에 맞춘다.
+  const [pageState, setPageState] = useState({ filterKey, page: 1 })
+  if (pageState.filterKey !== filterKey) setPageState({ filterKey, page: 1 })
+  const currentPage = pageState.filterKey === filterKey ? pageState.page : 1
+  const setCurrentPage = (page: number) => setPageState({ filterKey, page })
+
+  const {
+    items: transactions,
+    total: totalCount,
+    loading,
+    isPlaceholder,
+    error: loadError,
+    retry,
+    refresh,
+  } = usePagedQuery<Transaction>({
+    filterKey,
+    page: currentPage - 1,
+    pageSize: PAGE_SIZE,
+    fetchPage: (page) => {
+      const filter = { fromDate, toDate, walletType, remitStatus }
+      return activeTab === "wallet" ? fetchWalletPage(page, filter) : fetchRemittancePage(page, filter)
+    },
+  })
+  const loadFailed = loadError !== null
 
   useEffect(() => {
     setActiveTab(requestedTab === "remittance" ? "remittance" : "wallet")
   }, [requestedTab])
 
+  // 송금 완료 화면에서 넘어왔는데 방금 보낸 송금이 아직 목록에 없으면 잠시 동안 다시 조회한다.
+  const redirectRetryCount = useRef(0)
   useEffect(() => {
-    setRemittanceRedirectRetryCount(0)
-    setRemittanceRefreshKey((key) => key + 1)
+    redirectRetryCount.current = 0
   }, [targetTransferId])
 
-  // Reset page when tab, filter, or type changes
   useEffect(() => {
-    setCurrentPage(1)
-  }, [activeTab, fromDate, toDate, walletType, remitStatus])
+    const onLatestPage =
+      activeTab === "remittance" && currentPage === 1 && !fromDate && !toDate && remitStatus === "all"
+    if (!targetTransferId || !onLatestPage || loading || loadFailed) return
+    if (transactions.some((tx) => tx.id === `r-${targetTransferId}`)) return
+    if (redirectRetryCount.current >= REMITTANCE_REDIRECT_RETRY_LIMIT) return
 
-  useEffect(() => {
-    async function load() {
-      setLoading(true)
-      setLoadFailed(false)
-      try {
-        if (activeTab === "wallet") {
-          let url = `/api/v1/wallets/transactions?page=${currentPage - 1}&size=${PAGE_SIZE}`
-          
-          if (walletType !== "all") {
-            const typeMapping: Record<string, string> = {
-              deposit: "CHARGE",
-              withdraw: "WITHDRAW",
-              exchange: "EXCHANGE",
-              transfer: "TRANSFER",
-            }
-            url += `&type=${typeMapping[walletType]}`
-          }
-
-          if (fromDate) {
-            url += `&from=${fromDate}`
-          }
-          if (toDate) {
-            url += `&to=${toDate}`
-          }
-
-          const res = await apiRequest<{ totalCount: number; transactionResponseList: any[] }>("GET", url)
-          setTotalCount(res.totalCount || 0)
-          
-          const rawList = (res.transactionResponseList || []).filter(Boolean)
-          const exchangeCounts: Record<string, number> = {}
-
-          const mapped = rawList.map((tx) => {
-            let direction = tx.direction
-            let currency = tx.currency
-
-            // Fallback for exchanges if backend has not been restarted to return direction/currency
-            if (tx.type === "EXCHANGE" && (!direction || !currency)) {
-              const count = exchangeCounts[tx.journalId] || 0
-              exchangeCounts[tx.journalId] = count + 1
-              
-              if (count % 2 === 0) {
-                direction = "DEBIT"
-                currency = tx.fromCurrency || "KRW"
-              } else {
-                direction = "CREDIT"
-                currency = tx.toCurrency || "USD"
-              }
-            }
-
-            const isCredit = direction === "CREDIT"
-            const amountSign = isCredit ? 1 : -1
-            
-            let txType: TxType = "transfer"
-            let title = ""
-            let amountKRW = Number(tx.amount || 0) * amountSign
-            let fromCurrency: CurrencyCode | undefined = undefined
-            let toCurrency: CurrencyCode | undefined = currency as CurrencyCode
-            let rate: number | undefined = undefined
-            let fee: number | undefined = undefined
-            let detailStr = tx.memo || undefined
-
-            if (tx.type === "CHARGE") {
-              txType = "deposit"
-              title = "KRW 입금"
-              detailStr = "모의계좌 입금"
-            } else if (tx.type === "WITHDRAW") {
-              txType = "withdraw"
-              title = "KRW 출금"
-              detailStr = "모의계좌 출금"
-            } else if (tx.type === "EXCHANGE") {
-              txType = "exchange"
-              title = `${tx.fromCurrency} → ${tx.toCurrency} 환전`
-              
-              // For exchanges, use toAmount or fromAmount depending on direction
-              amountKRW = direction === "CREDIT" ? Number(tx.toAmount) : -Number(tx.fromAmount)
-              fromCurrency = tx.fromCurrency as CurrencyCode
-              toCurrency = tx.toCurrency as CurrencyCode
-              rate = Number(tx.exchangeRate)
-              fee = Number(tx.feeAmount)
-            } else if (tx.type === "TRANSFER") {
-              txType = "transfer"
-              title = `이체 (${isCredit ? "받음" : "보냄"})`
-              detailStr = tx.counterpartyEmail ? `${isCredit ? "보낸이" : "받는이"}: ${tx.counterpartyEmail}` : tx.memo
-            }
-
-            return {
-              id: `w-${tx.journalId || Math.random()}-${currency || "KRW"}`,
-              journalId: tx.journalId,
-              type: txType,
-              title,
-              amountKRW,
-              fromCurrency,
-              toCurrency,
-              rate,
-              fee,
-              status: "completed" as TxStatus,
-              createdAt: tx.createdAt,
-              detail: detailStr,
-              fromAmount: tx.type === "EXCHANGE" ? Number(tx.fromAmount) : undefined,
-              toAmount: tx.type === "EXCHANGE" ? Number(tx.toAmount) : undefined
-            }
-          })
-          setTransactions(mapped)
-        } else {
-          // Remittance Tab
-          const res = await apiRequest<any>("GET", "/api/v1/transfers?size=1000")
-          const dataList = res && res.data ? res.data : (Array.isArray(res) ? res : [])
-          let mapped: Transaction[] = dataList.map((tx: any) => {
-            let status: TxStatus = "completed"
-            if (tx.status === "PENDING" || tx.status === "FUNDED" || tx.status === "PROCESSING" || tx.status === "MANUAL_REVIEW") {
-              status = "processing"
-            } else if (tx.status === "FAILED" || tx.status === "REFUND_FAILED") {
-              status = "failed"
-            } else if (tx.status === "CANCELED") {
-              status = "canceled"
-            } else if (tx.status === "REFUNDED") {
-              status = "refunded"
-            }
-
-            return {
-              id: `r-${tx.transferId}`,
-              journalId: tx.journalId,
-              type: "remittance" as TxType,
-              title: `해외송금 · ${tx.recipientName}`,
-              amountKRW: -(Number(tx.sendAmount) + Number(tx.feeAmount ?? 0)),
-              fromCurrency: tx.sendCurrency as CurrencyCode,
-              toCurrency: tx.receiveCurrency as CurrencyCode,
-              rate: tx.appliedRate,
-              fee: Number(tx.feeAmount),
-              status,
-              createdAt: tx.createdAt,
-              detail: `${tx.recipientBankName} · ${tx.recipientName}`,
-              fromAmount: Number(tx.sendAmount),
-              toAmount: Number(tx.receiveAmount)
-            }
-          })
-
-          // Apply Period Filter in frontend
-          if (fromDate) {
-            const fromTime = new Date(fromDate).getTime()
-            mapped = mapped.filter((tx) => new Date(tx.createdAt).getTime() >= fromTime)
-          }
-          if (toDate) {
-            const toTime = new Date(toDate).getTime() + 86400000 - 1
-            mapped = mapped.filter((tx) => new Date(tx.createdAt).getTime() <= toTime)
-          }
-
-          // Apply Status Filter in frontend
-          if (remitStatus !== "all") {
-            mapped = mapped.filter((tx) => tx.status === remitStatus)
-          }
-
-          setTotalCount(mapped.length)
-          setTransactions(mapped)
-
-          const missingRedirectedTransfer =
-            targetTransferId &&
-            !mapped.some((tx) => tx.id === `r-${targetTransferId}`) &&
-            remittanceRedirectRetryCount < REMITTANCE_REDIRECT_RETRY_LIMIT
-
-          if (missingRedirectedTransfer) {
-            window.setTimeout(() => {
-              setRemittanceRedirectRetryCount((count) => count + 1)
-              setRemittanceRefreshKey((key) => key + 1)
-            }, 500)
-          }
-        }
-      } catch (err) {
-        console.error("Failed to load transactions:", err)
-        setTotalCount(0)
-        setTransactions([])
-        setLoadFailed(true)
-      } finally {
-        setLoading(false)
-      }
-    }
-    load()
-  }, [
-    activeTab,
-    fromDate,
-    toDate,
-    walletType,
-    remitStatus,
-    currentPage,
-    reloadKey,
-    remittanceRefreshKey,
-    remittanceRedirectRetryCount,
-    targetTransferId,
-  ])
+    const timer = window.setTimeout(() => {
+      redirectRetryCount.current += 1
+      refresh()
+    }, 500)
+    return () => window.clearTimeout(timer)
+  }, [activeTab, currentPage, fromDate, toDate, remitStatus, targetTransferId, transactions, loading, loadFailed, refresh])
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
-  const pagedTransactions = activeTab === "wallet"
-    ? transactions // Server already paginated
-    : transactions.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE) // Frontend paginate
-
   const currentPageGroup = Math.floor((currentPage - 1) / PAGE_GROUP_SIZE)
   const firstPageInGroup = currentPageGroup * PAGE_GROUP_SIZE + 1
   const lastPageInGroup = Math.min(firstPageInGroup + PAGE_GROUP_SIZE - 1, totalPages)
@@ -445,12 +444,15 @@ function TransactionsContent() {
           ) : loadFailed ? (
             <LoadFailed
               message="거래 내역을 잠시 불러오지 못했어요."
-              onRetry={() => setReloadKey((key) => key + 1)}
+              onRetry={retry}
             />
-          ) : pagedTransactions.length === 0 ? (
+          ) : transactions.length === 0 ? (
             <div className="px-5 py-16 text-center text-sm text-muted-foreground">조건에 맞는 거래가 없습니다.</div>
           ) : (
-            <div className="overflow-x-auto">
+            <div
+              className={cn("overflow-x-auto transition-opacity", isPlaceholder && "pointer-events-none opacity-50")}
+              aria-busy={isPlaceholder}
+            >
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -463,7 +465,7 @@ function TransactionsContent() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {pagedTransactions.map((t) => {
+                  {transactions.map((t) => {
                     const Icon = typeMeta[t.type].icon
                     const positive = t.amountKRW >= 0
                     return (

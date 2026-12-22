@@ -14,6 +14,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -26,9 +27,24 @@ public interface RemittanceTransactionRepository extends JpaRepository<Remittanc
     List<RemittanceTransaction> findByUserIdOrderByCreatedAtDesc(Long userId);
 
     /**
-     * 특정 유저의 해외송금 거래 이력을 최신순으로 페이지 조회한다.
+     * 특정 유저의 해외송금 거래 이력을 상태와 기간 조건으로 페이지 조회한다.
+     * 기간은 from 이상 to 미만이며, null이면 해당 조건을 적용하지 않는다.
      */
-    Page<RemittanceTransaction> findByUserId(Long userId, Pageable pageable);
+    @Query("""
+            select r
+            from RemittanceTransaction r
+            where r.userId = :userId
+              and r.status in :statuses
+              and (cast(:from as localdatetime) is null or r.createdAt >= :from)
+              and (cast(:to as localdatetime) is null or r.createdAt < :to)
+            """)
+    Page<RemittanceTransaction> findHistory(
+            @Param("userId") Long userId,
+            @Param("statuses") Collection<TransferStatus> statuses,
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to,
+            Pageable pageable
+    );
 
     /**
      * 특정 송금 거래가 로그인한 사용자의 거래인지 확인하며 조회한다.
