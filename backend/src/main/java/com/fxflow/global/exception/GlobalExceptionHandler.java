@@ -92,6 +92,15 @@ public class GlobalExceptionHandler {
                     ));
         }
 
+        // 잠금을 비켜 간 중복 요청(다른 사용자의 같은 키 등)을 DB 유니크 제약이 막은 경우 — 처리된 것은 먼저 온 요청뿐이다.
+        if (message != null && (message.contains("(idempotency_key)") || message.contains("(quote_id)"))) {
+            log.warn("Duplicate request blocked by constraint");
+            ErrorCode duplicate = GlobalErrorCode.DUPLICATE_REQUEST;
+            return ResponseEntity
+                    .status(duplicate.getStatus())
+                    .body(ErrorResponse.from(duplicate));
+        }
+
         log.error("DataIntegrityViolationException: ", e);
         ErrorCode errorCode = GlobalErrorCode.INTERNAL_SERVER_ERROR;
         return ResponseEntity

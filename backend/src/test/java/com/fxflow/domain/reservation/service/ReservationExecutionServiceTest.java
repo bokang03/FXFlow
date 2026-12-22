@@ -87,6 +87,8 @@ class ReservationExecutionServiceTest {
 
         assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.COMPLETED);
         assertThat(reservation.getResultExchangeTransactionId()).isEqualTo(777L);
+        verify(exchangeExecutor).execute(
+                new ExchangeExecutionCommand(1L, "KRW", "USD", AMOUNT, "reservation:10"));
     }
 
     @Test

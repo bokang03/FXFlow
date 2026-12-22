@@ -4,6 +4,7 @@ import com.fxflow.domain.wallet.dto.request.ExchangeQuoteRequest;
 import com.fxflow.domain.wallet.dto.request.ExchangeRequest;
 import com.fxflow.domain.wallet.dto.response.ExchangeQuoteResponse;
 import com.fxflow.domain.wallet.dto.response.ExchangeResponse;
+import com.fxflow.domain.wallet.entity.ExchangeTransaction;
 import com.fxflow.domain.wallet.repository.ExchangeTransactionRepository;
 import com.fxflow.global.exchange.ExchangeExecutionCommand;
 import com.fxflow.global.exchange.ExchangeExecutor;
@@ -29,13 +30,22 @@ public class WalletExchangeExecutor implements ExchangeExecutor {
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Long execute(ExchangeExecutionCommand command) {
+        // 이미 체결된 예약이면 견적을 새로 만들지 않고 기존 거래를 돌려준다.
+        ExchangeTransaction existing = exchangeTransactionRepository
+                .findByIdempotencyKey(command.idempotencyKey())
+                .orElse(null);
+        if (existing != null) {
+            return existing.getId();
+        }
+
         ExchangeQuoteResponse quote = exchangeService.getExchangeQuote(
                 command.userId(),
                 new ExchangeQuoteRequest(command.fromCurrency(), command.toCurrency(), command.amount()));
 
-        ExchangeResponse result = exchangeService.exchange(
+        ExchangeResponse result = exchangeService.executeExchange(
                 command.userId(),
-                new ExchangeRequest(quote.quoteId()));
+                new ExchangeRequest(quote.quoteId()),
+                command.idempotencyKey());
 
         // ExchangeResponse 는 비즈니스 식별자(String)만 노출하므로, 거래 PK(Long)는 조회로 확보
         // (같은 트랜잭션에서 방금 저장한 거래라 정상 흐름에선 항상 존재 — 없으면 불변식 위반이므로 명시적으로 실패)

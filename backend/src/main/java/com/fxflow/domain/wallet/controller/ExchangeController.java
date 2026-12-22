@@ -5,6 +5,7 @@ import com.fxflow.domain.wallet.dto.request.ExchangeRequest;
 import com.fxflow.domain.wallet.dto.response.ExchangeQuoteResponse;
 import com.fxflow.domain.wallet.dto.response.ExchangeResponse;
 import com.fxflow.domain.wallet.service.ExchangeService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -29,9 +30,10 @@ public class ExchangeController {
     @PostMapping("/exchange")
     public ResponseEntity<ExchangeResponse> exchange(
             @AuthenticationPrincipal Long userId,
-            @RequestBody ExchangeRequest request
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody ExchangeRequest request
     ){
-        ExchangeResponse res = exchangeService.exchange(userId, request);
+        ExchangeResponse res = exchangeService.exchange(userId, request, idempotencyKey);
         return ResponseEntity.ok(res);
     }
 }

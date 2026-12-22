@@ -28,4 +28,9 @@ public interface WalletRepository extends JpaRepository<Wallet, Long> {
     @Query("SELECT w FROM Wallet w WHERE w.user.id = :userId AND w.currencyCode = :currency")
     Optional<Wallet> findByUserIdAndCurrencyCodeWithLock(Long userId, String currency);
 
+    // 사용자의 모든 지갑을 id 순서로 잠근다. 순서를 고정해야 반대 방향 환전(KRW→USD, USD→KRW)끼리 교착되지 않는다.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT w FROM Wallet w WHERE w.user.id = :userId ORDER BY w.id")
+    List<Wallet> findAllByUserIdWithLock(Long userId);
+
 }

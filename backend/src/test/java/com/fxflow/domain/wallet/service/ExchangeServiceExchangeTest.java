@@ -107,7 +107,7 @@ class ExchangeServiceExchangeTest {
                 });
 
         // when
-        ExchangeResponse response = exchangeService.exchange(userId, request);
+        ExchangeResponse response = exchangeService.exchange(userId, request, "idem-key");
 
         // then
         assertThat(response).isNotNull();
@@ -152,7 +152,7 @@ class ExchangeServiceExchangeTest {
                 .willAnswer(invocation -> invocation.getArgument(0));
 
         // when
-        ExchangeResponse response = exchangeService.exchange(userId, request);
+        ExchangeResponse response = exchangeService.exchange(userId, request, "idem-key");
 
         // then
         assertThat(response).isNotNull();
@@ -175,7 +175,7 @@ class ExchangeServiceExchangeTest {
         given(valueOperations.get("quote:" + quoteId)).willReturn(null);
 
         // when & then
-        assertThatThrownBy(() -> exchangeService.exchange(userId, request))
+        assertThatThrownBy(() -> exchangeService.exchange(userId, request, "idem-key"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ExchangeErrorCode.QUOTE_NOT_FOUND);
@@ -193,7 +193,7 @@ class ExchangeServiceExchangeTest {
         given(valueOperations.get("quote:" + quoteId)).willReturn(cache); // cache.userId() == 1L
 
         // when & then
-        assertThatThrownBy(() -> exchangeService.exchange(otherUserId, request))
+        assertThatThrownBy(() -> exchangeService.exchange(otherUserId, request, "idem-key"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ExchangeErrorCode.QUOTE_NOT_FOUND);
@@ -212,7 +212,7 @@ class ExchangeServiceExchangeTest {
         given(walletService.getWalletWithLock(userId, "USD")).willReturn(toWallet);
 
         // when & then
-        assertThatThrownBy(() -> exchangeService.exchange(userId, request))
+        assertThatThrownBy(() -> exchangeService.exchange(userId, request, "idem-key"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(WalletErrorCode.INSUFFICIENT_BALANCE);
@@ -236,7 +236,7 @@ class ExchangeServiceExchangeTest {
                 .validateDailyExchange(eq(user), any(BigDecimal.class));
 
         // when & then
-        assertThatThrownBy(() -> exchangeService.exchange(userId, request))
+        assertThatThrownBy(() -> exchangeService.exchange(userId, request, "idem-key"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(TransactionLimitErrorCode.DAILY_EXCHANGE_LIMIT_EXCEEDED);
@@ -261,11 +261,26 @@ class ExchangeServiceExchangeTest {
         ArgumentCaptor<LedgerEntry> captor = ArgumentCaptor.forClass(LedgerEntry.class);
 
         // when
-        exchangeService.exchange(userId, request);
+        exchangeService.exchange(userId, request, "idem-key");
 
         // then
         verify(ledgerEntryRepository, times(2)).save(captor.capture());
         List<LedgerEntry> entries = captor.getAllValues();
         assertThat(entries.get(0).getJournalId()).isEqualTo(entries.get(1).getJournalId());
+    }
+
+    @Test
+    @DisplayName("멱등 키가 비었거나, 너무 길거나, 서버 전용 접두어를 쓰면 체결하지 않는다")
+    void exchange_invalidIdempotencyKey() {
+        ExchangeRequest request = new ExchangeRequest(quoteId);
+
+        for (String key : new String[]{null, " ", "k".repeat(101), "reservation:1"}) {
+            assertThatThrownBy(() -> exchangeService.exchange(userId, request, key))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode())
+                    .isEqualTo(ExchangeErrorCode.INVALID_IDEMPOTENCY_KEY);
+        }
+
+        verifyNoInteractions(walletRepository, exchangeTransactionRepository, ledgerEntryRepository);
     }
 }

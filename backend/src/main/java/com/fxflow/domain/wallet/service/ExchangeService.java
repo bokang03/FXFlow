@@ -24,6 +24,7 @@ import com.fxflow.domain.wallet.errorcode.WalletErrorCode;
 import com.fxflow.domain.wallet.repository.ExchangeTransactionRepository;
 import com.fxflow.domain.wallet.repository.WalletRepository;
 import com.fxflow.global.exception.BusinessException;
+import com.fxflow.global.exchange.ExchangeExecutionCommand;
 import com.fxflow.global.fx.ExchangeRateProvider;
 import com.fxflow.global.fx.FxRateSnapshot;
 import com.fxflow.global.util.KstClock;
@@ -46,6 +47,7 @@ public class ExchangeService {
 
     private static final BigDecimal MIN_KRW_AMOUNT = new BigDecimal("1000"); // 1,000원
     private static final BigDecimal MIN_USD_AMOUNT = new BigDecimal("1");
+    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 100;
 
     private final ExchangeRateProvider exchangeRateProvider;
     private final ExchangeFeeProperties exchangeFeeProperties;
@@ -122,9 +124,38 @@ public class ExchangeService {
         );
     }
 
+    /**
+     * 사용자가 요청한 환전을 체결한다. 같은 멱등 키로 다시 요청하면 처음 체결한 결과를 그대로 돌려준다.
+     */
     @Transactional
-    public ExchangeResponse exchange(Long userId, ExchangeRequest request) {
+    public ExchangeResponse exchange(Long userId, ExchangeRequest request, String idempotencyKey) {
+        // 서버가 만드는 키(예약 체결)를 사용자가 먼저 써서 체결을 막거나 바꿔치기하지 못하게 한다.
+        if (idempotencyKey == null || idempotencyKey.isBlank()
+                || idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH
+                || idempotencyKey.startsWith(ExchangeExecutionCommand.RESERVED_KEY_PREFIX)) {
+            throw new BusinessException(ExchangeErrorCode.INVALID_IDEMPOTENCY_KEY);
+        }
+        return executeExchange(userId, request, idempotencyKey);
+    }
+
+    /**
+     * 환전 체결 본체. 서버 내부 체결(예약 환전)은 키 형식 검증 없이 이 메서드를 직접 호출한다.
+     */
+    @Transactional
+    public ExchangeResponse executeExchange(Long userId, ExchangeRequest request, String idempotencyKey) {
         String quoteId = request.quoteId();
+
+        // 멱등 키와 견적을 확인하기 전에 지갑부터 잠가 같은 사용자의 환전을 직렬화한다.
+        // 확인을 먼저 하면 동시 요청이 모두 '아직 체결 전'으로 보고 같은 견적을 여러 번 체결한다.
+        walletRepository.findAllByUserIdWithLock(userId);
+
+        ExchangeTransaction existing = exchangeTransactionRepository.findByIdempotencyKey(idempotencyKey).orElse(null);
+        if (existing != null) {
+            return replay(userId, quoteId, existing);
+        }
+        if (exchangeTransactionRepository.existsByQuoteId(quoteId)) {
+            throw new BusinessException(ExchangeErrorCode.QUOTE_ALREADY_USED);
+        }
 
         // check quote (redis)
         ExchangeQuoteCache cache = (ExchangeQuoteCache) redisTemplate.opsForValue().get("quote:" + quoteId);
@@ -177,7 +208,6 @@ public class ExchangeService {
         currencyLotService.settleLots(fromWallet, toWallet, cache.fromAmount(), cache.toAmount(), cache.finalRate(), transferId);
         // Exchange transaction 저장
         String journalId = LedgerEntry.generateJournalId();
-        String idempotencyKey = UUID.randomUUID().toString();
 
         ExchangeTransaction exchangeTransaction = ExchangeTransaction.create(
                 transferId,
@@ -192,6 +222,7 @@ public class ExchangeService {
                 cache.spreadRate(),
                 cache.finalRate(),
                 idempotencyKey,
+                quoteId,
                 cache.feeAmount());
         exchangeTransactionRepository.save(exchangeTransaction);
 
@@ -229,5 +260,16 @@ public class ExchangeService {
         redisTemplate.delete("quote:" + quoteId);
 
         return ExchangeResponse.from(exchangeTransaction);
+    }
+
+    /** 이미 체결된 멱등 키: 같은 사용자·같은 견적이면 기존 결과를 돌려주고, 아니면 충돌로 본다. */
+    private ExchangeResponse replay(Long userId, String quoteId, ExchangeTransaction existing) {
+        if (!existing.getUser().getId().equals(userId)) {
+            throw new BusinessException(ExchangeErrorCode.IDEMPOTENCY_KEY_CONFLICT);
+        }
+        if (!quoteId.equals(existing.getQuoteId())) {
+            throw new BusinessException(ExchangeErrorCode.INVALID_IDEMPOTENCY_REQUEST);
+        }
+        return ExchangeResponse.from(existing);
     }
 }

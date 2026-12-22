@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
+import { useIdempotencyKey } from "@/lib/idempotency"
 import { useStore } from "@/lib/store"
 import {
   CURRENCY_META,
@@ -31,6 +32,7 @@ export default function ExchangePage() {
   const [loadingQuote, setLoadingQuote] = useState(false)
   const [quoteError, setQuoteError] = useState<string>("")
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const idempotencyKeyFor = useIdempotencyKey()
 
   const [timeLeft, setTimeLeft] = useState(300)
 
@@ -160,7 +162,7 @@ export default function ExchangePage() {
     try {
       const res = await apiRequest<any>("POST", "/api/v1/wallets/exchange", {
         quoteId: quote.quoteId,
-      })
+      }, { "Idempotency-Key": idempotencyKeyFor(quote.quoteId) })
       toast.success(`${formatCurrency(res.toAmount, res.toCurrency)} 환전이 완료되었습니다.`)
       setInputAmount(fromCurrency === "KRW" ? "1000" : "1")
       setQuote(null)

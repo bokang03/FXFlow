@@ -23,6 +23,7 @@ import com.fxflow.domain.remittancetransaction.entity.VirtualAccount;
 import com.fxflow.domain.remittancetransaction.enums.RemittanceReason;
 import com.fxflow.domain.remittancetransaction.enums.TransferStatus;
 import com.fxflow.domain.remittancetransaction.enums.VirtualAccountStatus;
+import com.fxflow.domain.remittancetransaction.errorcode.RemittanceTransactionErrorCode;
 import com.fxflow.domain.remittancetransaction.repository.RecipientRepository;
 import com.fxflow.domain.remittancetransaction.repository.RemittanceTransactionRepository;
 import com.fxflow.domain.remittancetransaction.repository.VirtualAccountRepository;
@@ -33,24 +34,29 @@ import com.fxflow.domain.transactionlimit.repository.TransactionLimitRepository;
 import com.fxflow.domain.user.entity.User;
 import com.fxflow.domain.user.repository.UserRepository;
 import com.fxflow.domain.userlimitusage.repository.UserAnnualUsageRepository;
+import com.fxflow.global.exception.BusinessException;
 import com.fxflow.global.fx.FxRateSnapshot;
 import com.fxflow.support.AbstractIntegrationTest;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntFunction;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -78,6 +84,7 @@ class RemittanceFlowIntegrationTest extends AbstractIntegrationTest {
     @Autowired private LedgerEntryRepository ledgerEntryRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private RedisTemplate<String, Object> redisTemplate;
 
     @MockitoBean private FxRateQueryService exchangeRateProvider;
 
@@ -255,6 +262,108 @@ class RemittanceFlowIntegrationTest extends AbstractIntegrationTest {
                     annualUsedUsd(sender),
                     new BigDecimal("1000.00000000").multiply(BigDecimal.valueOf(requestCount))
             );
+        } finally {
+            executorService.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("멱등성: 같은 키로 동시에 요청하면 주문은 하나만 생기고 모두 같은 주문을 받는다")
+    void concurrentCreateTransfer_sameKey_createsOneOrder() throws Exception {
+        User sender = createUser("sender-same-key@example.com", "동일키대상");
+        Recipient recipient = createRecipient(sender, "Same Key Recipient", "Citibank", "98765432106");
+        RemittanceTransactionCreateRequest request = createRequest(sender, recipient);
+
+        List<Object> results = createConcurrently(8, sender, request, index -> "idem-same-key");
+
+        assertThat(results).allSatisfy(result ->
+                assertThat(result).isInstanceOf(RemittanceTransactionCreateResponse.class));
+        assertThat(results.stream()
+                .map(result -> ((RemittanceTransactionCreateResponse) result).transferId())
+                .distinct()).hasSize(1);
+        assertThat(remittanceTransactionRepository.count()).isEqualTo(1);
+        assertThat(virtualAccountRepository.count()).isEqualTo(1);
+        assertMoney(annualUsedUsd(sender), new BigDecimal("1000"));
+    }
+
+    @Test
+    @DisplayName("멱등성: 같은 견적을 서로 다른 키로 동시에 요청해도 주문은 하나만 생긴다")
+    void concurrentCreateTransfer_sameQuoteDifferentKeys_createsOneOrder() throws Exception {
+        User sender = createUser("sender-same-quote@example.com", "동일견적대상");
+        Recipient recipient = createRecipient(sender, "Same Quote Recipient", "Citibank", "98765432107");
+        RemittanceTransactionCreateRequest request = createRequest(sender, recipient);
+
+        List<Object> results = createConcurrently(8, sender, request, index -> "idem-same-quote-" + index);
+
+        assertThat(results.stream().filter(RemittanceTransactionCreateResponse.class::isInstance)).hasSize(1);
+        assertThat(results.stream()
+                .filter(BusinessException.class::isInstance)
+                .map(result -> (Object) ((BusinessException) result).getErrorCode()))
+                .hasSize(7)
+                .containsOnly(RemittanceTransactionErrorCode.QUOTE_ALREADY_USED);
+        assertThat(remittanceTransactionRepository.count()).isEqualTo(1);
+        assertMoney(annualUsedUsd(sender), new BigDecimal("1000"));
+    }
+
+    @Test
+    @DisplayName("멱등성: 견적이 만료된 뒤 같은 키로 재시도해도 기존 주문을 돌려준다")
+    void createTransfer_retryAfterQuoteExpired_returnsExistingOrder() {
+        User sender = createUser("sender-expired-quote@example.com", "만료견적대상");
+        Recipient recipient = createRecipient(sender, "Expired Quote Recipient", "Citibank", "98765432108");
+        RemittanceTransactionCreateRequest request = createRequest(sender, recipient);
+
+        RemittanceTransactionCreateResponse first =
+                remittanceTransactionService.createTransfer(sender.getId(), request, "idem-expired-quote");
+        redisTemplate.delete("remittance:quote:" + request.quoteId());
+        RemittanceTransactionCreateResponse retried =
+                remittanceTransactionService.createTransfer(sender.getId(), request, "idem-expired-quote");
+
+        assertThat(retried.transferId()).isEqualTo(first.transferId());
+        assertThat(remittanceTransactionRepository.count()).isEqualTo(1);
+    }
+
+    private RemittanceTransactionCreateRequest createRequest(User sender, Recipient recipient) {
+        RemittanceTransactionQuoteResponse quote = remittanceTransactionService.createQuote(
+                sender.getId(),
+                new RemittanceTransactionQuoteRequest(
+                        recipient.getId(), SEND_AMOUNT_KRW, null, RemittanceReason.FAMILY_SUPPORT)
+        );
+        return new RemittanceTransactionCreateRequest(
+                quote.quoteId(), RemittanceReason.FAMILY_SUPPORT, "통합 테스트 송금");
+    }
+
+    /** 같은 요청을 동시에 보내고, 각 요청의 결과 또는 예외를 모아 돌려준다. */
+    private List<Object> createConcurrently(
+            int requestCount,
+            User sender,
+            RemittanceTransactionCreateRequest request,
+            IntFunction<String> keyOf
+    ) throws Exception {
+        ExecutorService executorService = Executors.newFixedThreadPool(requestCount);
+        CountDownLatch readyLatch = new CountDownLatch(requestCount);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        try {
+            List<Future<Object>> futures = new ArrayList<>();
+            for (int i = 0; i < requestCount; i++) {
+                String key = keyOf.apply(i);
+                futures.add(executorService.submit(() -> {
+                    readyLatch.countDown();
+                    startLatch.await();
+                    return remittanceTransactionService.createTransfer(sender.getId(), request, key);
+                }));
+            }
+            assertThat(readyLatch.await(5, TimeUnit.SECONDS)).isTrue();
+            startLatch.countDown();
+
+            List<Object> results = new ArrayList<>();
+            for (Future<Object> future : futures) {
+                try {
+                    results.add(future.get(20, TimeUnit.SECONDS));
+                } catch (ExecutionException e) {
+                    results.add(e.getCause());
+                }
+            }
+            return results;
         } finally {
             executorService.shutdownNow();
         }

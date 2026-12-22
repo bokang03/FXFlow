@@ -68,7 +68,8 @@ public class ReservationExecutionService {
                     reservation.getUserId(),
                     reservation.getFromCurrency(),
                     reservation.getToCurrency(),
-                    reservation.getAmount()));
+                    reservation.getAmount(),
+                    ExchangeExecutionCommand.reservationKey(reservationId)));
             reservation.markCompletedAsExchange(exchangeTransactionId);
             log.info("예약 환전 체결 완료. reservationId={}", reservationId);
         } catch (BusinessException e) {

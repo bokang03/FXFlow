@@ -92,6 +92,12 @@ public class RemittanceTransaction extends BaseEntity {
     @Column(name = "idempotency_key", length = 100, nullable = false, unique = true)
     private String idempotencyKey;
 
+    /**
+     * 주문에 사용한 견적. 같은 견적으로 주문이 두 번 생기는 것을 DB에서도 막는다. (컬럼 추가 이전 주문은 null)
+     */
+    @Column(name = "quote_id", length = 36, unique = true)
+    private String quoteId;
+
     @Column(name = "failure_reason", columnDefinition = "TEXT")
     private String failureReason;
 
@@ -263,6 +269,13 @@ public class RemittanceTransaction extends BaseEntity {
                 idempotencyKey,
                 journalId
         );
+    }
+
+    /**
+     * 주문 생성에 사용한 견적을 기록한다.
+     */
+    public void assignQuote(String quoteId) {
+        this.quoteId = quoteId;
     }
 
     public void fund(Long sourceMockAccountId) {
