@@ -135,7 +135,8 @@ SELECT setval(pg_get_serial_sequence('recipients', 'id'), COALESCE(MAX(id), 1), 
 -- fx_rates는 UNIQUE 키가 없어 ON CONFLICT 대신, '과거 구간(< 06-30 11:00) 부재' 조건으로 멱등 처리.
 -- ═══════════════════════════════════════════════════════════════
 INSERT INTO fx_rates (base_currency, quote_currency, mid_rate, spread, source, fetched_at, created_at, updated_at)
-SELECT 'USD', 'KRW', v.mid, 0, 'TwelveData', v.fetched, now(), now()
+-- created_at은 거래용 환율의 신선도 기준이므로 now()가 아닌 과거 시각을 넣는다. (시드가 '방금 수집한 환율'로 보이는 것 방지)
+SELECT 'USD', 'KRW', v.mid, 0, 'TwelveData', v.fetched, v.fetched, v.fetched
 FROM (VALUES
     (1507.55409::numeric, TIMESTAMP '2026-06-01 00:00:00'),
     (1507.53718::numeric, TIMESTAMP '2026-06-01 01:00:00'),

@@ -20,7 +20,6 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.concurrent.atomic.AtomicReference;
 
 @Slf4j
 @Service
@@ -39,18 +38,13 @@ public class FxRateService {
     private final String apiKey;
     private final long stalenessThresholdMinutes;
 
-    // 마지막으로 외부 API 호출에 성공한 서버 시각. 서버 기동 시각으로 초기화한다.
-    // (null로 두면 "재시작 직후 API가 이미 죽어있는" 경우 첫 수집 성공 전까지 신선도 검증이 무기한 무력화됨)
-    private final AtomicReference<Instant> lastSuccessCallAt = new AtomicReference<>(Instant.now());
-
     public FxRateService(FxRateRepository fxRateRepository,
                          ApplicationEventPublisher eventPublisher,
                          RestClient.Builder restClientBuilder,
                          @Value("${twelvedata.api-key:}") String apiKey,
                          @Value("${fxrate.staleness-threshold-minutes}") long stalenessThresholdMinutes) {
         this.fxRateRepository = fxRateRepository;
-        // Spring Boot가 자동 구성한 RestClient.Builder를 주입받아 사용한다.
-        // (메시지 컨버터·Observation·타임아웃 등 자동 설정 상속, 테스트에서도 빌더 직접 주입 가능)
+        // 연결·읽기 타임아웃은 RestClientConfig의 빌더에 설정되어 있다. (테스트에서는 빌더를 직접 주입)
         this.restClient = restClientBuilder.build();
         this.eventPublisher = eventPublisher;
         this.apiKey = apiKey;
@@ -73,7 +67,6 @@ public class FxRateService {
                 toFetchedAt(response.timestamp())
         );
         fxRateRepository.save(fxRate);
-        lastSuccessCallAt.set(Instant.now());
 
         eventPublisher.publishEvent(new FxRateUpdatedEvent(
                 new FxRateSnapshot(
@@ -102,14 +95,20 @@ public class FxRateService {
                 .getMidRate();
     }
 
-    // 환율 신선도 검증 — 마지막 API 성공 호출(또는 서버 기동)이 임계값보다 오래되면 장애로 간주해 거래를 차단한다.
-    // (주말/공휴일 등 시장 휴장 여부와 무관하게, API 호출 성공 여부만으로 판정)
+    // 환율 신선도 검증 — 마지막으로 환율을 DB에 저장한 시각이 임계값보다 오래되면 장애로 간주해 거래를 차단한다.
+    // - 기준이 DB에 있으므로 서버를 재시작해도 초기화되지 않는다. (재시작 직후 오래된 환율로 거래가 열리는 것을 방지)
+    // - fetchedAt(제공사 시각)은 휴장 중 멈출 수 있어 쓰지 않는다. 휴장 여부와 무관하게 수집 성공 여부만으로 판정한다.
+    // - 저장된 환율이 하나도 없으면 통과시키고, 이어지는 환율 조회가 '환율 없음'으로 처리한다.
     public void validateFreshness() {
-        Instant lastCall = lastSuccessCallAt.get();
-        long minutesSinceLastCall = Duration.between(lastCall, Instant.now()).toMinutes();
-        if (minutesSinceLastCall > stalenessThresholdMinutes) {
-            throw new BusinessException(FxRateErrorCode.FX_RATE_STALE);
-        }
+        fxRateRepository.findLastSavedAt(BASE_CURRENCY, QUOTE_CURRENCY)
+                .filter(this::isStale)
+                .ifPresent(lastSavedAt -> {
+                    throw new BusinessException(FxRateErrorCode.FX_RATE_STALE);
+                });
+    }
+
+    private boolean isStale(LocalDateTime lastSavedAt) {
+        return Duration.between(lastSavedAt, KstClock.now()).toMinutes() > stalenessThresholdMinutes;
     }
 
     private TwelveDataResponse fetchUsdKrwRate() {

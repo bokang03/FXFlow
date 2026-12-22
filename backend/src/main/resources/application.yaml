@@ -15,6 +15,9 @@ spring:
     redis:
       host: ${SPRING_DATA_REDIS_HOST:localhost}
       port: ${SPRING_DATA_REDIS_PORT:6379}
+      # 기본값(명령 60초)이면 Redis 장애 시 요청 스레드가 모두 묶여 서비스 전체가 멈추므로 빠르게 실패시킨다.
+      timeout: 500ms
+      connect-timeout: 500ms
   jpa:
     hibernate:
       ddl-auto: update
@@ -53,7 +56,7 @@ fxrate:
   scheduler:
     enabled: true            # 환율 수집 스케줄러 on/off (테스트/CI에서는 false로 비활성화)
     fixed-delay-ms: 120000   # 수집 주기(ms). 기본 2분
-  staleness-threshold-minutes: 10   # 마지막 API 성공 호출 후 이 시간(분)이 지나면 거래용 환율 조회를 차단 (수집 주기의 5배)
+  staleness-threshold-minutes: 10   # 마지막 환율 저장(DB) 후 이 시간(분)이 지나면 거래용 환율 조회를 차단 (수집 주기의 5배)
 
 management:
   endpoints:
