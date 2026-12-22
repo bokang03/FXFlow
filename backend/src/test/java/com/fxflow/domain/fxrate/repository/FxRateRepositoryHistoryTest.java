@@ -113,4 +113,22 @@ class FxRateRepositoryHistoryTest extends AbstractIntegrationTest {
 
         assertThat(result).isEmpty();
     }
+
+    @Test
+    @DisplayName("마지막 저장 시각은 제공사 시각(fetchedAt)이 아니라 행이 저장된 시각을 반환한다")
+    void findLastSavedAt_usesCreatedAt() {
+        // given - 휴장 중처럼 제공사 시각이 과거에 멈춘 환율을 지금 저장
+        LocalDateTime before = LocalDateTime.now().minusSeconds(1);
+        save("1300", LocalDateTime.of(2026, 6, 18, 9, 10));
+
+        // when & then
+        assertThat(fxRateRepository.findLastSavedAt("USD", "KRW"))
+                .hasValueSatisfying(savedAt -> assertThat(savedAt).isAfter(before));
+    }
+
+    @Test
+    @DisplayName("저장된 환율이 없으면 마지막 저장 시각은 Optional.empty 를 반환한다")
+    void findLastSavedAt_empty() {
+        assertThat(fxRateRepository.findLastSavedAt("USD", "KRW")).isEmpty();
+    }
 }
