@@ -29,6 +29,8 @@ import {
   type FxRateLatest,
   type ReservationResponse,
 } from "@/lib/api"
+import { useReadOnlyMode } from "@/lib/service-mode"
+import { LoadFailed } from "@/components/app/service-notice"
 import { useRequireKyc } from "@/lib/use-require-kyc"
 
 const POLL_INTERVAL_MS = 60_000 // 60초마다 최신 환율·예약 목록 폴링
@@ -79,7 +81,9 @@ export default function ReservationsPage() {
   const { blocked: kycBlocked, dialog: kycDialog } = useRequireKyc()
   const [rate, setRate] = useState<FxRateLatest | null>(null)
   const [reservations, setReservations] = useState<ReservationResponse[]>([])
+  const readOnly = useReadOnlyMode()
   const [loadingList, setLoadingList] = useState(true)
+  const [listLoaded, setListLoaded] = useState(false)
 
   const [direction, setDirection] = useState<Direction>("BUY")
   const [targetRate, setTargetRate] = useState("")
@@ -100,6 +104,7 @@ export default function ReservationsPage() {
     try {
       const res = await getReservations(0, 100)
       setReservations(res.data)
+      setListLoaded(true)
     } catch {
       // 목록 조회 실패 시 마지막 정상값을 유지한다.
     } finally {
@@ -361,9 +366,9 @@ export default function ReservationsPage() {
               className="w-full"
               size="lg"
               onClick={submit}
-              disabled={submitting || !rate || violatesDirection}
+              disabled={readOnly || submitting || !rate || violatesDirection}
             >
-              <Plus className="size-4" /> {submitting ? "등록 중..." : "예약 등록"}
+              <Plus className="size-4" /> {readOnly ? "잠시 이용할 수 없어요" : submitting ? "등록 중..." : "예약 등록"}
             </Button>
           </div>
         </Card>
@@ -379,6 +384,8 @@ export default function ReservationsPage() {
             <div className="flex items-center justify-center gap-2 px-5 py-16 text-sm text-muted-foreground">
               <RefreshCw className="size-4 animate-spin" /> 예약을 불러오는 중...
             </div>
+          ) : !listLoaded ? (
+            <LoadFailed message="예약 목록을 잠시 불러오지 못했어요." onRetry={loadReservations} />
           ) : sorted.length === 0 ? (
             <div className="px-5 py-16 text-center text-sm text-muted-foreground">등록된 예약이 없습니다.</div>
           ) : (
@@ -458,9 +465,9 @@ export default function ReservationsPage() {
             <Button
               className="bg-destructive text-white hover:bg-destructive/90"
               onClick={() => cancelTarget && doCancel(cancelTarget.reservationId)}
-              disabled={canceling}
+              disabled={readOnly || canceling}
             >
-              {canceling ? "취소 중..." : "예약 취소"}
+              {readOnly ? "잠시 이용할 수 없어요" : canceling ? "취소 중..." : "예약 취소"}
             </Button>
           </div>
         </DialogContent>

@@ -34,6 +34,8 @@ import {
 } from "@/lib/fx-data"
 import { cn } from "@/lib/utils"
 import { apiRequest } from "@/lib/api"
+import { useReadOnlyMode } from "@/lib/service-mode"
+import { LoadFailed } from "@/components/app/service-notice"
 import { useRequireKyc } from "@/lib/use-require-kyc"
 
 const STEPS = ["수취인", "금액", "확인"]
@@ -112,7 +114,9 @@ export default function RemittancePage() {
   const router = useRouter()
   const [step, setStep] = useState(0)
   const [recipients, setRecipients] = useState<Recipient[]>([])
+  const readOnly = useReadOnlyMode()
   const [loadingRecipients, setLoadingRecipients] = useState(true)
+  const [recipientsFailed, setRecipientsFailed] = useState(false)
   const [loadingQuote, setLoadingQuote] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [deletingRecipient, setDeletingRecipient] = useState(false)
@@ -156,26 +160,39 @@ export default function RemittancePage() {
   const displayReceived = amountMode === "receive" && receiveAmount > 0 ? receiveAmount : received
   const canRequestQuote = !!recipient && krwAmount >= MIN_SEND_AMOUNT_KRW && estimatedAmountUsd <= PER_TRANSFER_LIMIT_USD
 
-  useEffect(() => {
-    async function loadInitialData() {
-      try {
-        const recipientData = await apiRequest<any[]>("GET", "/api/v1/recipients")
+  const loadRecipients = useCallback(async () => {
+    setLoadingRecipients(true)
+    setRecipientsFailed(false)
+    try {
+      const recipientData = await apiRequest<any[]>("GET", "/api/v1/recipients")
 
-        const mappedRecipients = (recipientData || []).map(mapRecipient)
-        setRecipients(mappedRecipients)
-        setRecipientId(mappedRecipients[0]?.id ?? "")
-        setAdding(mappedRecipients.length === 0)
-      } catch (err: any) {
-        console.error(err)
-        toast.error(err.message || "수취인 정보를 불러오지 못했습니다.")
-        setAdding(true)
-      } finally {
-        setLoadingRecipients(false)
-      }
+      const mappedRecipients = (recipientData || []).map(mapRecipient)
+      setRecipients(mappedRecipients)
+      setRecipientId(mappedRecipients[0]?.id ?? "")
+      setAdding(mappedRecipients.length === 0)
+    } catch (err: any) {
+      console.error(err)
+      setRecipientsFailed(true)
+    } finally {
+      setLoadingRecipients(false)
     }
-
-    loadInitialData()
   }, [])
+
+  useEffect(() => {
+    loadRecipients()
+  }, [loadRecipients])
+
+  // 조회 전용 상태가 되면 받아 둔 견적과 유효 시간만 비우고 입력은 유지한다.
+  // 확인 단계였다면 금액 단계로 돌려, 복구 뒤 새 환율을 보고 다시 신청하게 한다.
+  useEffect(() => {
+    if (!readOnly) return
+    quoteRequestId.current += 1
+    setLoadingQuote(false)
+    setQuote(null)
+    setQuoteSessionExpiresAt(null)
+    setQuoteExpiredCountdown(null)
+    setStep((s) => Math.min(1, s))
+  }, [readOnly])
 
   useEffect(() => {
     setQuote(null)
@@ -184,11 +201,11 @@ export default function RemittancePage() {
   }, [amountMode, recipientId, krwInput, receiveInput, reason])
 
   useEffect(() => {
-    if (step === 1 && !quoteSessionExpiresAt && quoteExpiredCountdown === null) {
+    if (step === 1 && !readOnly && !quoteSessionExpiresAt && quoteExpiredCountdown === null) {
       setQuoteSessionExpiresAt(new Date(Date.now() + QUOTE_EXPIRATION_SECONDS * 1000).toISOString())
       setQuoteTimeLeft(QUOTE_EXPIRATION_SECONDS)
     }
-  }, [quoteExpiredCountdown, quoteSessionExpiresAt, step])
+  }, [quoteExpiredCountdown, quoteSessionExpiresAt, readOnly, step])
 
   useEffect(() => {
     if (step === 0) {
@@ -297,14 +314,14 @@ export default function RemittancePage() {
   }, [amountMode, krwAmount, reason, recipient, receiveAmount])
 
   useEffect(() => {
-    if (step !== 1 || !canRequestQuote || quoteExpiredCountdown !== null) return
+    if (step !== 1 || readOnly || !canRequestQuote || quoteExpiredCountdown !== null) return
 
     const timeout = window.setTimeout(() => {
       fetchQuote(false)
     }, QUOTE_DEBOUNCE_MS)
 
     return () => window.clearTimeout(timeout)
-  }, [canRequestQuote, fetchQuote, quoteExpiredCountdown, step])
+  }, [canRequestQuote, fetchQuote, quoteExpiredCountdown, readOnly, step])
 
   async function saveRecipient() {
     if (!form.name.trim() || !form.bank.trim() || !form.account.trim())
@@ -501,6 +518,9 @@ export default function RemittancePage() {
           <Card className="p-5">
             <h2 className="text-base font-bold">수취인 선택</h2>
             {loadingRecipients && <p className="mt-4 text-sm text-muted-foreground">수취인 정보를 불러오는 중입니다.</p>}
+            {!loadingRecipients && recipientsFailed && (
+              <LoadFailed message="수취인 정보를 잠시 불러오지 못했어요." onRetry={loadRecipients} />
+            )}
             {!loadingRecipients && !adding && recipients.length > 0 && (
               <div className="mt-4 space-y-2">
                 {recipients.map((r) => (
@@ -592,7 +612,7 @@ export default function RemittancePage() {
                   />
                 </div>
                 <div className="flex gap-2">
-                  <Button className="flex-1" onClick={saveRecipient}>
+                  <Button className="flex-1" onClick={saveRecipient} disabled={readOnly}>
                     저장
                   </Button>
                   {recipients.length > 0 && (
@@ -743,11 +763,11 @@ export default function RemittancePage() {
             </Button>
           )}
           {step < 2 ? (
-            <Button className="flex-1" onClick={next} disabled={loadingQuote || isQuoteExpired}>
-              {loadingQuote ? "견적 계산 중..." : "다음"}
+            <Button className="flex-1" onClick={next} disabled={loadingQuote || isQuoteExpired || (step === 1 && readOnly)}>
+              {step === 1 && readOnly ? "잠시 이용할 수 없어요" : loadingQuote ? "견적 계산 중..." : "다음"}
             </Button>
           ) : (
-            <Button className="flex-1" size="lg" onClick={submit} disabled={submitting || isQuoteExpired}>
+            <Button className="flex-1" size="lg" onClick={submit} disabled={readOnly || submitting || isQuoteExpired}>
               {submitting ? "신청 중..." : "해외송금 신청하기"}
             </Button>
           )}

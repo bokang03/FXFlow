@@ -18,13 +18,15 @@ import {
   sanitizeDecimalInput,
 } from "@/lib/fx-data"
 import { apiRequest } from "@/lib/api"
+import { useReadOnlyMode } from "@/lib/service-mode"
 import { useRequireKyc } from "@/lib/use-require-kyc"
 
 export default function ExchangePage() {
   const { blocked: kycBlocked, dialog: kycDialog } = useRequireKyc()
   const router = useRouter()
-  const [krwBalance, setKrwBalance] = useState<number>(0)
-  const [usdBalance, setUsdBalance] = useState<number>(0)
+  const readOnly = useReadOnlyMode()
+  const [krwBalance, setKrwBalance] = useState<number | null>(null) // null = 아직 확인하지 못함
+  const [usdBalance, setUsdBalance] = useState<number | null>(null)
   const [direction, setDirection] = useState<"KRW_TO_USD" | "USD_TO_KRW">("KRW_TO_USD")
   const [inputAmount, setInputAmount] = useState("1000")
   const [quote, setQuote] = useState<any>(null)
@@ -85,7 +87,8 @@ export default function ExchangePage() {
   }, [])
 
   useEffect(() => {
-    if (parsedAmount <= 0) {
+    // 조회 전용 상태에서는 견적을 받을 수 없다. 입력은 그대로 두고, 복구되면 새 견적을 다시 받는다.
+    if (parsedAmount <= 0 || readOnly) {
       setQuote(null)
       setQuoteError("")
       return
@@ -96,7 +99,7 @@ export default function ExchangePage() {
     }, 400)
 
     return () => clearTimeout(timer)
-  }, [parsedAmount, direction])
+  }, [parsedAmount, direction, readOnly])
 
   // 5 Minutes countdown timer
   useEffect(() => {
@@ -151,9 +154,11 @@ export default function ExchangePage() {
 
   async function submit() {
     if (isSubmitting) return
+    if (readOnly) return
     if (parsedAmount <= 0) return toast.error("환전할 금액을 입력하세요.")
     if (quoteError) return toast.error(quoteError)
     if (!quote || !quote.quoteId) return toast.error("견적을 불러오는 중이거나 실패했습니다.")
+    if (currentBalance === null) return toast.error("잔액을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.")
     if (totalDeduct > currentBalance) return toast.error(`${fromCurrency} 잔액이 부족합니다.`)
 
     setIsSubmitting(true)
@@ -194,7 +199,7 @@ export default function ExchangePage() {
                   </span>
                 </div>
                 <span className="text-xs text-muted-foreground tabular-nums">
-                  잔액 {formatCurrency(currentBalance, fromCurrency)}
+                  잔액 {currentBalance === null ? "—" : formatCurrency(currentBalance, fromCurrency)}
                 </span>
               </div>
               <div className="mt-2 flex items-center gap-3">
@@ -275,8 +280,8 @@ export default function ExchangePage() {
             </Button>
           </div>
 
-          <Button className="mt-5 w-full" size="lg" onClick={submit} disabled={isBelowMin || loadingQuote || !!quoteError || isSubmitting}>
-            {isSubmitting ? "환전 처리 중..." : "환전하기"}
+          <Button className="mt-5 w-full" size="lg" onClick={submit} disabled={readOnly || isBelowMin || loadingQuote || !!quoteError || isSubmitting}>
+            {readOnly ? "잠시 이용할 수 없어요" : isSubmitting ? "환전 처리 중..." : "환전하기"}
           </Button>
         </Card>
 
@@ -296,7 +301,7 @@ export default function ExchangePage() {
                   </dd>
                 </div>
               )}
-              {!quote && parsedAmount > 0 && !loadingQuote && (
+              {!quote && !readOnly && parsedAmount > 0 && !loadingQuote && (
                 <div className="mb-2">
                   <Button variant="outline" size="sm" onClick={fetchQuote} className="w-full text-xs h-7">
                     견적 재요청
@@ -310,6 +315,8 @@ export default function ExchangePage() {
                     "계산 중..."
                   ) : quoteError ? (
                     <span className="text-destructive text-xs">{quoteError}</span>
+                  ) : readOnly ? (
+                    "—"
                   ) : appliedRate > 0 ? (
                     `₩${appliedRate.toLocaleString("ko-KR", { maximumFractionDigits: 2 })} / USD`
                   ) : (

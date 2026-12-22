@@ -18,6 +18,7 @@ import { timeAgo } from "@/components/app/transaction-row"
 import type { Transaction, TxType, TxStatus } from "@/lib/store"
 import { formatKRW, formatCurrency, type CurrencyCode } from "@/lib/fx-data"
 import { apiRequest } from "@/lib/api"
+import { LoadFailed } from "@/components/app/service-notice"
 import { useRequireKyc } from "@/lib/use-require-kyc"
 
 const typeMeta: Record<TxType, { label: string; icon: typeof ArrowDownLeft }> = {
@@ -82,6 +83,8 @@ function TransactionsContent() {
   )
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
   const [fromDate, setFromDate] = useState("")
   const [toDate, setToDate] = useState("")
   const [walletType, setWalletType] = useState<TxType | "all">("all")
@@ -109,6 +112,7 @@ function TransactionsContent() {
   useEffect(() => {
     async function load() {
       setLoading(true)
+      setLoadFailed(false)
       try {
         if (activeTab === "wallet") {
           let url = `/api/v1/wallets/transactions?page=${currentPage - 1}&size=${PAGE_SIZE}`
@@ -276,6 +280,7 @@ function TransactionsContent() {
         console.error("Failed to load transactions:", err)
         setTotalCount(0)
         setTransactions([])
+        setLoadFailed(true)
       } finally {
         setLoading(false)
       }
@@ -288,6 +293,7 @@ function TransactionsContent() {
     walletType,
     remitStatus,
     currentPage,
+    reloadKey,
     remittanceRefreshKey,
     remittanceRedirectRetryCount,
     targetTransferId,
@@ -430,12 +436,17 @@ function TransactionsContent() {
               {activeTab === "wallet" ? "지갑 거래 내역" : "해외송금 거래 내역"}
             </h2>
             <span className="text-sm text-muted-foreground">
-              {totalCount}건 · {currentPage}/{totalPages}페이지
+              {loadFailed ? "—" : `${totalCount}건 · ${currentPage}/${totalPages}페이지`}
             </span>
           </div>
           <Separator />
           {loading ? (
             <div className="px-5 py-16 text-center text-sm text-muted-foreground">거래 내역을 불러오는 중입니다...</div>
+          ) : loadFailed ? (
+            <LoadFailed
+              message="거래 내역을 잠시 불러오지 못했어요."
+              onRetry={() => setReloadKey((key) => key + 1)}
+            />
           ) : pagedTransactions.length === 0 ? (
             <div className="px-5 py-16 text-center text-sm text-muted-foreground">조건에 맞는 거래가 없습니다.</div>
           ) : (

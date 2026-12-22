@@ -4,6 +4,7 @@ package com.fxflow.global.exception;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Path;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -94,6 +95,19 @@ public class GlobalExceptionHandler {
 
         log.error("DataIntegrityViolationException: ", e);
         ErrorCode errorCode = GlobalErrorCode.INTERNAL_SERVER_ERROR;
+        return ResponseEntity
+                .status(errorCode.getStatus())
+                .body(ErrorResponse.from(errorCode));
+    }
+
+    // 요청 처리 도중 Redis가 끊긴 경우(견적 저장·조회 등) — 트랜잭션은 롤백되므로 조회 전용 안내로 응답한다.
+    @ExceptionHandler(DataAccessException.class)
+    public ResponseEntity<ErrorResponse> handleDataAccess(DataAccessException e) {
+        if (!RedisFailures.isRedisFailure(e)) {
+            return handleException(e);
+        }
+        log.error("Redis 장애로 요청을 처리하지 못함: ", e);
+        ErrorCode errorCode = GlobalErrorCode.READ_ONLY_MODE;
         return ResponseEntity
                 .status(errorCode.getStatus())
                 .body(ErrorResponse.from(errorCode));

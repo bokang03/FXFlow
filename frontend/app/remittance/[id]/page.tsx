@@ -12,6 +12,8 @@ import { useStore } from "@/lib/store"
 import { formatKRW, formatCurrency, type CurrencyCode } from "@/lib/fx-data"
 import { cn } from "@/lib/utils"
 import { apiRequest } from "@/lib/api"
+import { useReadOnlyMode } from "@/lib/service-mode"
+import { LoadFailed } from "@/components/app/service-notice"
 import { useRequireKyc } from "@/lib/use-require-kyc"
 
 const STAGES = [
@@ -50,7 +52,9 @@ export default function RemittanceTrackingPage({ params }: { params: Promise<{ i
   const { transactions } = useStore()
   const tx = transactions.find((t) => t.id === id)
   const [transfer, setTransfer] = useState<TransferDetailResponse | null>(null)
+  const readOnly = useReadOnlyMode()
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [funding, setFunding] = useState(false)
   const [canceling, setCanceling] = useState(false)
   const [redirectCountdown, setRedirectCountdown] = useState<number | null>(null)
@@ -64,9 +68,13 @@ export default function RemittanceTrackingPage({ params }: { params: Promise<{ i
     try {
       const data = await apiRequest<TransferDetailResponse>("GET", `/api/v1/transfers/${transferId}`)
       setTransfer(data)
-    } catch (err) {
+      setLoadFailed(false)
+    } catch (err: any) {
       console.error("Failed to load remittance detail:", err)
-      setTransfer(null)
+      // 일시적인 실패라면 마지막으로 확인한 상태를 남겨 두고 폴링을 계속한다.
+      const temporary = !err?.status || err.status >= 500
+      if (!temporary) setTransfer(null)
+      setLoadFailed(temporary)
     } finally {
       if (showLoading) {
         setLoading(false)
@@ -223,6 +231,16 @@ export default function RemittanceTrackingPage({ params }: { params: Promise<{ i
     )
   }
 
+  if (!transfer && !tx && loadFailed) {
+    return (
+      <AppShell title="해외송금 추적">
+        <Card>
+          <LoadFailed message="해외송금 진행 상태를 잠시 불러오지 못했어요." onRetry={() => loadTransfer()} />
+        </Card>
+      </AppShell>
+    )
+  }
+
   if (!transfer && !tx) {
     return (
       <AppShell title="해외송금 추적">
@@ -321,10 +339,10 @@ export default function RemittanceTrackingPage({ params }: { params: Promise<{ i
                   </div>
                 )}
                 <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                  <Button onClick={mockFundTransfer} disabled={funding || canceling || depositExpired}>
-                    {funding ? "입금 처리 중..." : "가상계좌 입금하기"}
+                  <Button onClick={mockFundTransfer} disabled={readOnly || funding || canceling || depositExpired}>
+                    {readOnly ? "잠시 이용할 수 없어요" : funding ? "입금 처리 중..." : "가상계좌 입금하기"}
                   </Button>
-                  <Button variant="outline" onClick={cancelTransfer} disabled={funding || canceling || depositExpired}>
+                  <Button variant="outline" onClick={cancelTransfer} disabled={readOnly || funding || canceling || depositExpired}>
                     {canceling ? "취소 처리 중..." : "해외송금 취소하기"}
                   </Button>
                 </div>

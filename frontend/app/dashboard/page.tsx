@@ -17,6 +17,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog"
+import { LoadFailed } from "@/components/app/service-notice"
 import { TransactionRow } from "@/components/app/transaction-row"
 import { RateChart, type RateChartPoint } from "@/components/app/rate-chart"
 import { useStore, type Transaction, type TxStatus } from "@/lib/store"
@@ -150,10 +151,10 @@ function mapTransactionHistoryItem(tx: TransactionHistoryItem): Transaction | nu
 
 export default function DashboardPage() {
   const { user } = useStore()
-  const [krwBalance, setKrwBalance] = useState<number>(0)
-  const [transactions, setTransactions] = useState<Transaction[]>([])
-  const [annualUsedUSD, setAnnualUsedUSD] = useState<number>(12000) // fallback
-  const [limit, setLimit] = useState<number>(100000) // fallback
+  const [krwBalance, setKrwBalance] = useState<number | null>(null) // null = 불러오지 못함
+  const [transactions, setTransactions] = useState<Transaction[] | null>(null) // null = 불러오지 못함
+  const [annualLimit, setAnnualLimit] = useState<{ usedUsd: number; limitUsd: number } | null>(null) // null = 불러오지 못함
+  const [reloadKey, setReloadKey] = useState(0)
   const [loading, setLoading] = useState(true)
   // null = 확인 중, true = 연결됨, false = 미연결
   const [accountLinked, setAccountLinked] = useState<boolean | null>(null)
@@ -189,7 +190,14 @@ export default function DashboardPage() {
           console.error("Failed to load latest rate:", rateResult.reason)
         }
 
-        setAccountLinked(accountResult.status === "fulfilled")
+        // 404만 "미연결"이다. 그 밖의 실패는 연결 여부를 알 수 없으므로 이전 상태를 유지한다.
+        if (accountResult.status === "fulfilled") {
+          setAccountLinked(true)
+        } else if (accountResult.reason?.status === 404) {
+          setAccountLinked(false)
+        } else {
+          console.error("Failed to load mock account:", accountResult.reason)
+        }
 
         if (walletResult.status === "fulfilled") {
           const krw = walletResult.value.walletResponseList?.find((w) => w.currency === "KRW")?.balance || 0
@@ -206,12 +214,13 @@ export default function DashboardPage() {
           setTransactions(mapped)
         } else {
           console.error("Failed to load recent transactions:", transactionsResult.reason)
-          setTransactions([])
         }
 
         if (limitResult.status === "fulfilled") {
-          setLimit(limitResult.value.annualLimitUsd || 100000)
-          setAnnualUsedUSD(limitResult.value.usedUsd || 0)
+          setAnnualLimit({
+            usedUsd: limitResult.value.usedUsd || 0,
+            limitUsd: limitResult.value.annualLimitUsd || 100000,
+          })
         } else {
           console.error("Failed to load remittance limit:", limitResult.reason)
         }
@@ -222,7 +231,7 @@ export default function DashboardPage() {
       }
     }
     loadDashboardData()
-  }, [])
+  }, [reloadKey])
 
   // 기간 변경 시 환율 이력 조회 — 늦게 도착한 이전 기간 응답이 최신 선택을 덮어쓰지 않도록 stale-guard
   useEffect(() => {
@@ -245,7 +254,8 @@ export default function DashboardPage() {
     }
   }, [period])
 
-  const pct = Math.min(100, (annualUsedUSD / limit) * 100)
+  const pct = annualLimit ? Math.min(100, (annualLimit.usedUsd / annualLimit.limitUsd) * 100) : 0
+  const reload = () => setReloadKey((key) => key + 1)
   const periodLabel = PERIODS.find((p) => p.key === period)?.label ?? ""
 
   // 이력 응답을 차트 포인트로 가공 (응답에 실린 history.period 기준으로 라벨 포맷)
@@ -333,8 +343,13 @@ export default function DashboardPage() {
               <Wallet className="size-4" /> KRW 지갑
             </span>
             <p className="mt-2 text-3xl font-bold tabular-nums">
-              {loading ? "로딩 중..." : formatKRW(krwBalance)}
+              {krwBalance !== null ? formatKRW(krwBalance) : loading ? "로딩 중..." : "—"}
             </p>
+            {!loading && krwBalance === null && (
+              <button type="button" onClick={reload} className="self-start text-sm underline underline-offset-4">
+                잠시 불러오지 못했어요. 다시 시도
+              </button>
+            )}
             <Link href="/wallet" className="mt-1 text-sm font-medium underline-offset-4 hover:underline">
               지갑 관리 →
             </Link>
@@ -358,13 +373,27 @@ export default function DashboardPage() {
           <Card className="gap-2 p-6">
             <span className="text-sm font-medium text-muted-foreground">연간 해외송금 한도</span>
             <p className="mt-2 text-2xl font-bold tabular-nums">
-              {loading ? "..." : `$${annualUsedUSD.toLocaleString()}`}{" "}
-              <span className="text-base font-normal text-muted-foreground">/ ${limit.toLocaleString()}</span>
+              {annualLimit ? `$${annualLimit.usedUsd.toLocaleString()}` : loading ? "..." : "—"}{" "}
+              {annualLimit && (
+                <span className="text-base font-normal text-muted-foreground">
+                  / ${annualLimit.limitUsd.toLocaleString()}
+                </span>
+              )}
             </p>
             <Progress value={pct} className="mt-2 h-2" />
-            <p className="text-xs text-muted-foreground">
-              잔여 한도 {loading ? "..." : `$${(limit - annualUsedUSD).toLocaleString()}`}
-            </p>
+            {annualLimit || loading ? (
+              <p className="text-xs text-muted-foreground">
+                잔여 한도 {annualLimit ? `$${(annualLimit.limitUsd - annualLimit.usedUsd).toLocaleString()}` : "..."}
+              </p>
+            ) : (
+              <button
+                type="button"
+                onClick={reload}
+                className="self-start text-xs text-muted-foreground underline underline-offset-4"
+              >
+                잠시 불러오지 못했어요. 다시 시도
+              </button>
+            )}
           </Card>
         </div>
 
@@ -421,8 +450,10 @@ export default function DashboardPage() {
             </Link>
           </div>
           <div className="flex flex-col">
-            {loading ? (
+            {loading && !transactions ? (
               <div className="py-6 text-center text-sm text-muted-foreground">최근 거래를 불러오는 중입니다...</div>
+            ) : !transactions ? (
+              <LoadFailed message="최근 거래를 잠시 불러오지 못했어요." onRetry={reload} className="py-6" />
             ) : transactions.length === 0 ? (
               <div className="py-6 text-center text-sm text-muted-foreground">최근 거래 내역이 없습니다.</div>
             ) : (

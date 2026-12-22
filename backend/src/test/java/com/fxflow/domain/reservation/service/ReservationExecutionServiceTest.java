@@ -13,6 +13,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
@@ -20,6 +22,7 @@ import java.time.LocalDateTime;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -132,5 +135,31 @@ class ReservationExecutionServiceTest {
                 return message;
             }
         };
+    }
+
+    @Test
+    @DisplayName("체결 — Redis 장애면 ACTIVE 로 되돌려 다음 환율 갱신 때 다시 체결할 수 있다")
+    void executeTriggered_redisFailure_returnsToActive() {
+        Reservation reservation = triggeredExchange();
+        when(reservationRepository.findById(10L)).thenReturn(Optional.of(reservation));
+        when(exchangeExecutor.execute(any())).thenThrow(new RedisConnectionFailureException("down"));
+
+        reservationExecutionService.executeTriggered(10L);
+
+        assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.ACTIVE);
+        assertThat(reservation.getTriggeredAt()).isNull();
+        assertThat(reservationExecutionService.preempt(10L)).isTrue();
+    }
+
+    @Test
+    @DisplayName("체결 — Redis 이외의 DB 예외는 체결 여부를 단정할 수 없어 되돌리지 않는다")
+    void executeTriggered_databaseFailure_isNotReturned() {
+        Reservation reservation = triggeredExchange();
+        when(reservationRepository.findById(10L)).thenReturn(Optional.of(reservation));
+        when(exchangeExecutor.execute(any())).thenThrow(new CannotAcquireLockException("lock"));
+
+        assertThatThrownBy(() -> reservationExecutionService.executeTriggered(10L))
+                .isInstanceOf(CannotAcquireLockException.class);
+        assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.TRIGGERED);
     }
 }
