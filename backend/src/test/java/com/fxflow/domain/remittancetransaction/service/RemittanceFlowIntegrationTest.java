@@ -34,10 +34,10 @@ import com.fxflow.domain.user.entity.User;
 import com.fxflow.domain.user.repository.UserRepository;
 import com.fxflow.domain.userlimitusage.repository.UserAnnualUsageRepository;
 import com.fxflow.global.fx.FxRateSnapshot;
+import com.fxflow.global.util.KstClock;
 import com.fxflow.support.AbstractIntegrationTest;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
@@ -91,7 +91,7 @@ class RemittanceFlowIntegrationTest extends AbstractIntegrationTest {
                         KRW,
                         EXCHANGE_RATE,
                         BigDecimal.ZERO,
-                        LocalDateTime.now()
+                        KstClock.now()
                 ))
         );
     }
@@ -276,7 +276,7 @@ class RemittanceFlowIntegrationTest extends AbstractIntegrationTest {
 
         assertMoney(annualUsedUsd(sender), getTransfer(transferId).getAmountUsd());
 
-        int expiredCount = remittanceTransactionService.expirePendingTransfers(LocalDateTime.now().plusMinutes(11));
+        int expiredCount = remittanceTransactionService.expirePendingTransfers(KstClock.now().plusMinutes(11));
 
         assertThat(expiredCount).isEqualTo(1);
         assertThat(getTransfer(transferId).getStatus()).isEqualTo(TransferStatus.CANCELED);

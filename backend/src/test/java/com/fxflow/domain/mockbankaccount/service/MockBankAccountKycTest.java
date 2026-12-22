@@ -14,6 +14,7 @@ import com.fxflow.domain.user.entity.User;
 import com.fxflow.domain.wallet.entity.Wallet;
 import com.fxflow.domain.wallet.repository.WalletRepository;
 import com.fxflow.global.exception.BusinessException;
+import com.fxflow.global.util.KstClock;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -22,7 +23,6 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -62,7 +62,7 @@ class MockBankAccountKycTest {
     private KycVerification newVerification() {
         return KycVerification.create(
                 user, BANK_NAME, ACCOUNT_NUMBER, HOLDER_NAME, CODE,
-                LocalDateTime.now().plusMinutes(5)
+                KstClock.now().plusMinutes(5)
         );
     }
 
@@ -215,7 +215,7 @@ class MockBankAccountKycTest {
         void fail_expired() {
             KycVerification verification = KycVerification.create(
                     user, BANK_NAME, ACCOUNT_NUMBER, HOLDER_NAME, CODE,
-                    LocalDateTime.now().minusSeconds(1)
+                    KstClock.now().minusSeconds(1)
             );
             when(kycVerificationRepository
                     .findFirstByBankNameAndAccountNumberAndAccountHolderNameAndStatusOrderByCreatedAtDesc(
@@ -316,7 +316,7 @@ class MockBankAccountKycTest {
         void fail_expired() {
             KycVerification verification = KycVerification.create(
                     user, BANK_NAME, ACCOUNT_NUMBER, HOLDER_NAME, CODE,
-                    LocalDateTime.now().minusSeconds(1)
+                    KstClock.now().minusSeconds(1)
             );
             when(kycVerificationRepository.findByIdAndUserId(VERIFICATION_ID, USER_ID))
                     .thenReturn(Optional.of(verification));
