@@ -1,3 +1,5 @@
+import { READ_ONLY_ERROR_CODE, SERVICE_MODE_HEADER, setReadOnlyMode } from "./service-mode"
+
 const BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080"
 
 // ── Admin Pool Types ────────────────────────────────────────────
@@ -347,7 +349,15 @@ async function fetchOnce(
     credentials: "include",
   }
   if (body) options.body = JSON.stringify(body)
-  return fetch(url, options)
+  const res = await fetch(url, options)
+  updateServiceMode(res)
+  return res
+}
+
+// 공개 API 응답에는 헤더가 없으므로, 헤더가 있을 때만 상태를 바꾼다.
+function updateServiceMode(res: Response) {
+  const mode = res.headers.get(SERVICE_MODE_HEADER)
+  if (mode) setReadOnlyMode(mode === "read-only")
 }
 
 // ── Refresh Token으로 Access Token 재발급 ──────────────────────
@@ -362,21 +372,26 @@ async function fetchOnce(
 
 const REFRESH_LOCK_NAME = "fxflow-refresh-lock"
 
-let refreshPromise: Promise<boolean> | null = null
+// expired: 다시 로그인해야 함 / unavailable: 서버·네트워크 문제라 세션이 끝났다고 볼 수 없음
+type RefreshResult = "refreshed" | "expired" | "unavailable"
 
-async function callRefreshEndpoint(): Promise<boolean> {
+let refreshPromise: Promise<RefreshResult> | null = null
+
+async function callRefreshEndpoint(): Promise<RefreshResult> {
   try {
     const res = await fetch(`${BASE_URL}/api/v1/auth/refresh`, {
       method: "POST",
       credentials: "include", // refreshToken 쿠키 자동 포함
     })
-    return res.ok
+    updateServiceMode(res)
+    if (res.ok) return "refreshed"
+    return res.status >= 500 ? "unavailable" : "expired"
   } catch {
-    return false
+    return "unavailable"
   }
 }
 
-async function tryRefresh(): Promise<boolean> {
+async function tryRefresh(): Promise<RefreshResult> {
   // 이미 refresh 진행 중이면 같은 Promise 반환 (탭 내 중복 호출 방지)
   if (refreshPromise) return refreshPromise
 
@@ -449,9 +464,9 @@ export async function apiRequest<T>(
     } catch { }
 
     if (errorData?.code === "UNAUTHORIZED") {
-      const refreshed = await tryRefresh()
+      const refreshResult = await tryRefresh()
 
-      if (refreshed) {
+      if (refreshResult === "refreshed") {
         // 재발급 성공 → 원래 요청 재시도
         const retryRes = await fetchOnce(method, path, body, headers)
         if (retryRes.ok) return parseResponse<T>(retryRes)
@@ -461,8 +476,16 @@ export async function apiRequest<T>(
         try {
           retryError = await retryRes.json()
         } catch { }
+        if (retryError?.code === READ_ONLY_ERROR_CODE) setReadOnlyMode(true)
         const err = new Error(retryError?.message ?? "요청에 실패했습니다.")
         Object.assign(err, retryError, { status: retryRes.status })
+        throw err
+      }
+
+      // 서버나 네트워크 문제로 재발급하지 못한 것은 세션 만료가 아니다 → 로그아웃시키지 않는다
+      if (refreshResult === "unavailable") {
+        const err = new Error("연결이 원활하지 않아요. 잠시 후 다시 시도해 주세요.")
+        Object.assign(err, { status: 503, code: "REFRESH_UNAVAILABLE" })
         throw err
       }
 
@@ -486,6 +509,7 @@ export async function apiRequest<T>(
     try {
       errorData = await res.json()
     } catch { }
+    if (errorData?.code === READ_ONLY_ERROR_CODE) setReadOnlyMode(true)
     const message = errorData?.message || errorData?.code || res.statusText
     const error = new Error(message)
     Object.assign(error, errorData, { status: res.status })

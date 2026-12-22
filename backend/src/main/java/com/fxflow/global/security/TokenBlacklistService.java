@@ -4,6 +4,7 @@ import com.fxflow.global.exception.BusinessException;
 import com.fxflow.global.security.dto.JwtUserInfo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -29,6 +30,8 @@ public class TokenBlacklistService {
     /**
      * 로그아웃·탈퇴·비밀번호 변경 시 Refresh Token을 블랙리스트에 등록한다.
      * TTL은 토큰의 남은 만료 시간으로 설정 — 자연 만료 시 Redis에서 자동 삭제.
+     * Redis 장애 시에는 등록을 건너뛴다. 이미 커밋된 탈퇴·비밀번호 변경이 실패로 보이거나
+     * 로그아웃 쿠키 삭제까지 막히지 않아야 하기 때문이다.
      */
     public void invalidateRefreshToken(String refreshToken) {
         log.info("[블랙리스트 등록 시도] refreshToken={}", refreshToken == null ? "NULL" : "존재");
@@ -48,6 +51,8 @@ public class TokenBlacklistService {
                     info.jti(), ttl.getSeconds());
         } catch (BusinessException e) {
             log.debug("[Refresh 블랙리스트 등록 스킵] 이미 만료된 토큰");
+        } catch (DataAccessException e) {
+            log.error("[Refresh 블랙리스트 등록 실패] Redis 장애 — 토큰이 만료 전까지 유효할 수 있음", e);
         }
     }
 

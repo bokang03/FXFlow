@@ -210,6 +210,13 @@ public class Reservation extends BaseEntity {
         this.status = ReservationStatus.FAILED;
     }
 
+    /** 체결 보류 — 일시적인 장애로 체결하지 못한 예약을 되돌려 다음 환율 갱신 때 다시 시도하게 한다. */
+    public void returnToActive() {
+        requireStatus(ReservationStatus.TRIGGERED);
+        this.triggeredAt = null;
+        this.status = ReservationStatus.ACTIVE;
+    }
+
     /** 사용자 취소 — 체결 전(ACTIVE)만 가능. */
     public void cancel() {
         requireStatus(ReservationStatus.ACTIVE);

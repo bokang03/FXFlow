@@ -1,5 +1,6 @@
 package com.fxflow.global.config;
 
+import com.fxflow.global.security.JwtAuthenticationFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.cors.CorsConfiguration;
@@ -32,6 +33,7 @@ public class CorsConfig implements WebMvcConfigurer {
                 "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"
         ));
         configuration.setAllowedHeaders(List.of("*"));
+        configuration.setExposedHeaders(List.of(JwtAuthenticationFilter.SERVICE_MODE_HEADER));
         configuration.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
@@ -54,6 +56,7 @@ public class CorsConfig implements WebMvcConfigurer {
                 )
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
+                .exposedHeaders(JwtAuthenticationFilter.SERVICE_MODE_HEADER)
                 .allowCredentials(true)
                 .maxAge(3600);
     }

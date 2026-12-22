@@ -8,9 +8,11 @@ import com.fxflow.domain.user.dto.response.LoginResponse;
 import com.fxflow.domain.user.dto.response.SignupResponse;
 import com.fxflow.domain.user.dto.response.WithdrawUserResponse;
 import com.fxflow.domain.user.entity.User;
+import com.fxflow.domain.user.enums.UserStatus;
 import com.fxflow.domain.user.service.UserService;
 import com.fxflow.global.exception.BusinessException;
 import com.fxflow.global.security.CookieTokenExtractor;
+import com.fxflow.global.security.JwtAuthenticationFilter;
 import com.fxflow.global.security.JwtTokenProvider;
 import com.fxflow.global.security.TokenBlacklistService;
 import com.fxflow.global.security.dto.JwtUserInfo;
@@ -24,6 +26,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
@@ -89,8 +92,7 @@ public class UserController {
             description = "현재 토큰을 삭제하고, refresh토큰을 블랙리스트 처리한다."
     )
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "로그아웃 성공"),
-            @ApiResponse(responseCode = "401", description = "토큰 없음 또는 만료/유효하지 않음")
+            @ApiResponse(responseCode = "200", description = "로그아웃 성공 (토큰이 없거나 만료된 경우에도 쿠키를 삭제)")
     })
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(
@@ -185,18 +187,18 @@ public class UserController {
         // 토큰 파싱 (만료/위조 검증)
         JwtUserInfo jwtUserInfo = jwtTokenProvider.getJwtUserInfo(refreshToken);
 
-        // 강제 로그아웃 마커 확인 — 블랙리스트(jti 단위)는 "이미 회전된 RT의 재사용"만 막을 뿐,
-        // 마커 찍힌 시각 이전에 발급되어 아직 한 번도 안 쓴 RT는 그대로 통과해버린다.
-        // 마커보다 이전에 발급된 RT라면 여기서도 차단해야 강제 로그아웃이 우회되지 않는다.
-        if (tokenBlacklistService.isForceLogoutRequired(jwtUserInfo.userId(), jwtUserInfo.issuedAt())) {
-            log.warn("[토큰 재발급 실패] 강제 로그아웃 대상 Refresh Token — userId={}", jwtUserInfo.userId());
-            throw new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID);
+        boolean rotated;
+        try {
+            rotated = checkAndRotate(refreshToken, jwtUserInfo);
+        } catch (DataAccessException e) {
+            // Redis 장애로 폐기 여부를 확인할 수 없다. RT는 회전하지 않고 조회 전용 AT만 발급해
+            // 잔액·내역은 계속 볼 수 있게 하고, 변경 요청은 복구 후 정상 재발급을 거치게 한다.
+            log.warn("[토큰 재발급] Redis 장애 — 조회 전용 토큰 발급. userId={}", jwtUserInfo.userId(), e);
+            return issueReadOnlyToken(jwtUserInfo.userId(), response);
         }
 
-        // RT 회전 권한을 원자적으로 점유한다 (SETNX). 동시에 같은 RT로 요청이 들어와도
-        // 정확히 하나만 true를 받으므로 "확인 후 등록" 사이의 race window가 없다.
         // 점유 실패 = 이미 회전된 RT의 재사용 시도 → 탈취 의심으로 전체 세션 강제 로그아웃.
-        if (!tokenBlacklistService.tryRotateRefreshToken(refreshToken)) {
+        if (!rotated) {
             log.warn("[토큰 재발급 실패] 이미 회전된 Refresh Token 재사용 감지 — userId={}", jwtUserInfo.userId());
             tokenBlacklistService.forceLogoutUser(jwtUserInfo.userId());
             throw new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID);
@@ -213,6 +215,28 @@ public class UserController {
         return ResponseEntity.ok().build();
     }
 
+    private boolean checkAndRotate(String refreshToken, JwtUserInfo jwtUserInfo) {
+        // 강제 로그아웃 마커 확인 — 블랙리스트(jti 단위)는 "이미 회전된 RT의 재사용"만 막을 뿐,
+        // 마커 찍힌 시각 이전에 발급되어 아직 한 번도 안 쓴 RT는 그대로 통과해버린다.
+        // 마커보다 이전에 발급된 RT라면 여기서도 차단해야 강제 로그아웃이 우회되지 않는다.
+        if (tokenBlacklistService.isForceLogoutRequired(jwtUserInfo.userId(), jwtUserInfo.issuedAt())) {
+            log.warn("[토큰 재발급 실패] 강제 로그아웃 대상 Refresh Token — userId={}", jwtUserInfo.userId());
+            throw new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID);
+        }
 
+        // RT 회전 권한을 원자적으로 점유한다 (SETNX). 동시에 같은 RT로 요청이 들어와도
+        // 정확히 하나만 true를 받으므로 "확인 후 등록" 사이의 race window가 없다.
+        return tokenBlacklistService.tryRotateRefreshToken(refreshToken);
+    }
 
+    private ResponseEntity<Void> issueReadOnlyToken(Long userId, HttpServletResponse response) {
+        User user = userService.getUser(userId);
+        if (user.getStatus() == UserStatus.WITHDRAWN) {
+            throw new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID);
+        }
+        response.addHeader(HttpHeaders.SET_COOKIE,
+                jwtTokenProvider.generateReadOnlyAccessTokenCookie(user).toString());
+        response.setHeader(JwtAuthenticationFilter.SERVICE_MODE_HEADER, JwtAuthenticationFilter.MODE_READ_ONLY);
+        return ResponseEntity.ok().build();
+    }
 }

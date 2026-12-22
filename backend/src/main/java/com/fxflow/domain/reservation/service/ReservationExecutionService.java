@@ -4,10 +4,12 @@ import com.fxflow.domain.reservation.entity.Reservation;
 import com.fxflow.domain.reservation.enums.ReservationStatus;
 import com.fxflow.domain.reservation.repository.ReservationRepository;
 import com.fxflow.global.exception.BusinessException;
+import com.fxflow.global.exception.RedisFailures;
 import com.fxflow.global.exchange.ExchangeExecutionCommand;
 import com.fxflow.global.exchange.ExchangeExecutor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,6 +58,7 @@ public class ReservationExecutionService {
     /**
      * 선점된(TRIGGERED) 예약 환전을 체결.
      * 성공 시 COMPLETED·결과 거래 ID 기록, 비즈니스 실패(잔액 부족·한도 초과 등) 시 FAILED 로 기록.
+     * Redis 장애로 체결하지 못하면 ACTIVE 로 되돌려 다음 환율 갱신 때 재시도한다.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void executeTriggered(Long reservationId) {
@@ -76,6 +79,14 @@ public class ReservationExecutionService {
             // 이 트랜잭션(executeTriggered)은 정상이므로 FAILED 사유를 그대로 커밋한다.
             reservation.fail(e.getErrorCode().getMessage());
             log.info("예약 환전 체결 실패. reservationId={}, code={}", reservationId, e.getErrorCode().getCode());
+        } catch (DataAccessException e) {
+            // Redis 호출은 모두 환전 트랜잭션 커밋 전에 일어나므로, Redis 예외라면 환전은 확실히 롤백된 상태다.
+            // 그 밖의 DB 예외는 체결 여부를 단정할 수 없어 되돌리지 않는다.
+            if (!RedisFailures.isRedisFailure(e)) {
+                throw e;
+            }
+            reservation.returnToActive();
+            log.warn("Redis 장애로 예약 환전 체결 보류. reservationId={}", reservationId, e);
         }
     }
 }

@@ -1,7 +1,9 @@
 package com.fxflow.global.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fxflow.global.exception.ErrorCode;
 import com.fxflow.global.exception.ErrorResponse;
+import com.fxflow.global.exception.GlobalErrorCode;
 import com.fxflow.global.security.JwtAuthenticationFilter;
 import com.fxflow.global.security.JwtTokenProvider;
 import com.fxflow.global.security.TokenBlacklistService;
@@ -59,12 +61,18 @@ public class SecurityConfig {
                 )
                 .exceptionHandling(exception -> exception
                         .authenticationEntryPoint((request, response, e) -> {
-                            log.warn("[Security] 인증 실패 — uri={}", request.getRequestURI());
-                            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                            // Redis 장애로 거절된 변경 요청은 로그인 문제가 아니므로 401로 응답하지 않는다.
+                            boolean readOnlyMode = JwtAuthenticationFilter.isRejectedByReadOnlyMode(request);
+                            ErrorCode errorCode = readOnlyMode
+                                    ? GlobalErrorCode.READ_ONLY_MODE : AuthErrorCode.UNAUTHORIZED;
+                            log.warn("[Security] {} — uri={}",
+                                    readOnlyMode ? "조회 전용 상태에서 변경 요청 거절" : "인증 실패",
+                                    request.getRequestURI());
+                            response.setStatus(errorCode.getStatus().value());
                             response.setContentType("application/json;charset=UTF-8");
                             response.getWriter().write(
                                     objectMapper.writeValueAsString(
-                                            ErrorResponse.from(AuthErrorCode.UNAUTHORIZED)
+                                            ErrorResponse.from(errorCode)
                                     )
                             );
                         })
@@ -84,6 +92,7 @@ public class SecurityConfig {
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/signup",
                                 "/api/v1/auth/refresh",
+                                "/api/v1/auth/logout", // 토큰 만료·Redis 장애 중에도 쿠키는 지워져야 한다
                                 "/api/v1/mockbank/check",
                                 "/api/v1/mockbank/inquiry/usd",
                                 "/api/v1/mockbank/kyc/inquiry"

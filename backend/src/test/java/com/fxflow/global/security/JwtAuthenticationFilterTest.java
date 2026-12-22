@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -146,5 +147,73 @@ class JwtAuthenticationFilterTest {
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNotNull();
         assertThat(SecurityContextHolder.getContext().getAuthentication().getAuthorities())
                 .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
+    }
+
+    private MockHttpServletRequest requestWithCookie(String method) {
+        MockHttpServletRequest request = requestWithCookie();
+        request.setMethod(method);
+        return request;
+    }
+
+    private void givenToken(boolean readOnly) {
+        given(jwtTokenProvider.getJwtUserInfo(TOKEN))
+                .willReturn(new JwtUserInfo(1L, "USER", JTI, new Date(), readOnly));
+    }
+
+    private void givenRedisDown() {
+        given(tokenBlacklistService.isForceLogoutRequired(any(), any()))
+                .willThrow(new RedisConnectionFailureException("down"));
+    }
+
+    @Test
+    @DisplayName("Redis 장애 중 조회 요청은 인증되고 조회 전용 상태를 헤더로 알린다")
+    void redisDown_readRequest_isAuthenticated() throws Exception {
+        givenToken(false);
+        givenRedisDown();
+        MockHttpServletRequest request = requestWithCookie("GET");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNotNull();
+        assertThat(response.getHeader(JwtAuthenticationFilter.SERVICE_MODE_HEADER)).isEqualTo("read-only");
+        assertThat(JwtAuthenticationFilter.isRejectedByReadOnlyMode(request)).isFalse();
+    }
+
+    @Test
+    @DisplayName("Redis 장애 중 변경 요청은 인증하지 않고 조회 전용 거절로 표시한다")
+    void redisDown_writeRequest_isRejected() throws Exception {
+        givenToken(false);
+        givenRedisDown();
+        MockHttpServletRequest request = requestWithCookie("POST");
+
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        assertThat(JwtAuthenticationFilter.isRejectedByReadOnlyMode(request)).isTrue();
+    }
+
+    @Test
+    @DisplayName("Redis가 복구된 뒤 조회 전용 토큰의 변경 요청은 미인증(재발급 대상)으로 처리한다")
+    void readOnlyToken_writeRequest_isUnauthenticated() throws Exception {
+        givenToken(true);
+        MockHttpServletRequest request = requestWithCookie("POST");
+
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        assertThat(JwtAuthenticationFilter.isRejectedByReadOnlyMode(request)).isFalse();
+    }
+
+    @Test
+    @DisplayName("조회 전용 토큰으로 조회는 할 수 있다")
+    void readOnlyToken_readRequest_isAuthenticated() throws Exception {
+        givenToken(true);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(requestWithCookie("GET"), response, new MockFilterChain());
+
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNotNull();
+        assertThat(response.getHeader(JwtAuthenticationFilter.SERVICE_MODE_HEADER)).isEqualTo("normal");
     }
 }

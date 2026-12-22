@@ -27,6 +27,7 @@ import java.util.UUID;
 public class JwtTokenProvider {
 
     private static final String ROLE_CLAIM = "role";
+    private static final String READ_ONLY_CLAIM = "readOnly";
     private static final String COOKIE_NAME = "accessToken";
     private static final String TIME_ZONE = "Asia/Seoul";
 
@@ -69,6 +70,10 @@ public class JwtTokenProvider {
      * email은 보안상 JWT에 포함하지 않음 — 필요 시 userId로 DB 조회
      */
     public String generateAccessToken(User user) {
+        return generateAccessToken(user, false);
+    }
+
+    private String generateAccessToken(User user, boolean readOnly) {
         Date now = new Date();
         Date expiry = new Date(now.getTime() + accessTokenExpiration);
 
@@ -76,6 +81,7 @@ public class JwtTokenProvider {
                 .subject(String.valueOf(user.getId()))
                 .id(UUID.randomUUID().toString()) // 토큰 고유 식별자
                 .claim(ROLE_CLAIM, user.getRole().name())
+                .claim(READ_ONLY_CLAIM, readOnly ? Boolean.TRUE : null) // null이면 클레임이 추가되지 않는다
                 .issuedAt(now)
                 .expiration(expiry)
                 .signWith(secretKey)
@@ -88,8 +94,19 @@ public class JwtTokenProvider {
      * SameSite=Strict: 크로스 도메인 차단 (CSRF 방어)
      */
     public ResponseCookie generateAccessTokenCookie(User user) {
-        String token = generateAccessToken(user);
+        return toAccessTokenCookie(generateAccessToken(user));
+    }
 
+    /**
+     * 조회 전용 Access Token 쿠키.
+     * Redis 장애로 Refresh Token의 폐기 여부를 확인할 수 없을 때만 발급한다.
+     * 이 토큰으로는 Redis가 복구된 뒤에도 변경 요청을 할 수 없다.
+     */
+    public ResponseCookie generateReadOnlyAccessTokenCookie(User user) {
+        return toAccessTokenCookie(generateAccessToken(user, true));
+    }
+
+    private ResponseCookie toAccessTokenCookie(String token) {
         return ResponseCookie.from(COOKIE_NAME, token)
                 .httpOnly(true)
                 .secure(cookieSecure)
@@ -161,7 +178,9 @@ public class JwtTokenProvider {
         String jti = claims.getId();
         Date issuedAt = claims.getIssuedAt();
 
-        return new JwtUserInfo(userId, role, jti, issuedAt);
+        boolean readOnly = Boolean.TRUE.equals(claims.get(READ_ONLY_CLAIM, Boolean.class));
+
+        return new JwtUserInfo(userId, role, jti, issuedAt, readOnly);
     }
 
     /**

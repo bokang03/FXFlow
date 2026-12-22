@@ -16,6 +16,8 @@ import { TransactionRow } from "@/components/app/transaction-row"
 import { useStore, type Transaction, type TxType, type TxStatus } from "@/lib/store"
 import { CURRENCY_META, formatKRW, formatCurrency, krwPerUnit, type CurrencyCode, sanitizeDecimalInput } from "@/lib/fx-data"
 import { KOREAN_BANKS } from "@/lib/fx-data"
+import { LoadFailed } from "@/components/app/service-notice"
+import { useReadOnlyMode } from "@/lib/service-mode"
 import { apiRequest, getLatestRate } from "@/lib/api"
 import { useRequireKyc } from "@/lib/use-require-kyc"
 import { useEffect } from "react"
@@ -31,7 +33,12 @@ interface MockAccountInfo {
 
 export default function WalletPage() {
   const { blocked: kycBlocked, dialog: kycDialog } = useRequireKyc()
+  const readOnly = useReadOnlyMode()
   const [krwBalance, setKrwBalance] = useState<number>(0)
+  // 조회에 성공한 적이 있어야 잔액·내역을 표시한다 (실패를 0원·빈 내역으로 보이지 않게)
+  const [balanceLoaded, setBalanceLoaded] = useState(false)
+  const [historyLoaded, setHistoryLoaded] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [totalKrw, setTotalKrw] = useState<number>(0)
   const [fxBalances, setFxBalances] = useState<Record<CurrencyCode, number>>({
     KRW: 0,
@@ -68,6 +75,7 @@ export default function WalletPage() {
   }
 
   const fetchData = async () => {
+    setLoading(true)
     try {
       const balanceRes = await apiRequest<{ totalKrw: number; walletResponseList: { currency: string; balance: number }[] }>(
         "GET",
@@ -94,6 +102,7 @@ export default function WalletPage() {
       setKrwBalance(localKrw)
       setFxBalances(newFxBalances)
       setTotalKrw(balanceRes.totalKrw || 0)
+      setBalanceLoaded(true)
 
       try {
         const rateRes = await getLatestRate("USD", "KRW")
@@ -131,7 +140,7 @@ export default function WalletPage() {
         } else {
           console.error("Failed to load mock account", err)
         }
-        setMockAccount(null)
+        if (err?.status === 404) setMockAccount(null)
       }
 
       const historyRes = await apiRequest<{ totalCount: number; transactionResponseList: any[] }>(
@@ -217,8 +226,11 @@ export default function WalletPage() {
       } else {
         setTransactions([])
       }
+      setHistoryLoaded(true)
     } catch (err) {
       console.error("Failed to load wallet data", err)
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -252,6 +264,7 @@ export default function WalletPage() {
   async function submit() {
     const value = Number(amount.replace(/,/g, ""))
     if (!value || value <= 0) return toast.error("올바른 금액을 입력하세요.")
+    if (!balanceLoaded) return toast.error("잔액을 확인하지 못했습니다. 다시 불러온 뒤 시도해 주세요.")
     if (mode === "withdraw" && value > krwBalance) return toast.error("출금 가능 잔액을 초과했습니다.")
 
     if (mode === "transfer") {
@@ -315,7 +328,12 @@ export default function WalletPage() {
           <div className="flex items-center gap-2 text-sm text-primary-foreground/80">
             <WalletIcon className="size-4" /> 총 자산 (KRW 환산)
           </div>
-          <p className="mt-2 text-4xl font-bold tabular-nums">{formatKRW(totalKRW)}</p>
+          <p className="mt-2 text-4xl font-bold tabular-nums">{balanceLoaded ? formatKRW(totalKRW) : loading ? "불러오는 중..." : "—"}</p>
+          {!balanceLoaded && !loading && (
+            <button type="button" onClick={fetchData} className="mt-1 text-sm underline underline-offset-4">
+              잔액을 잠시 불러오지 못했어요. 다시 시도
+            </button>
+          )}
           <div className="mt-4 flex flex-wrap gap-2">
             <Dialog open={open} onOpenChange={setOpen}>
               <DialogTrigger
@@ -460,9 +478,9 @@ export default function WalletPage() {
                   <Button
                     className="w-full"
                     onClick={submit}
-                    disabled={mode === "transfer" && checkingEmail}
+                    disabled={readOnly || (mode === "transfer" && checkingEmail)}
                   >
-                    {mode === "deposit" ? "충전하기" : mode === "withdraw" ? "출금하기" : checkingEmail ? "이메일 확인 중..." : "송금하기"}
+                    {readOnly ? "잠시 이용할 수 없어요" : mode === "deposit" ? "충전하기" : mode === "withdraw" ? "출금하기" : checkingEmail ? "이메일 확인 중..." : "송금하기"}
                   </Button>
                 </div>
               </DialogContent>
@@ -511,7 +529,7 @@ export default function WalletPage() {
                     <p className="text-xs text-muted-foreground">대한민국 원</p>
                   </div>
                 </div>
-                <p className="text-lg font-bold tabular-nums">{formatKRW(krwBalance)}</p>
+                <p className="text-lg font-bold tabular-nums">{balanceLoaded ? formatKRW(krwBalance) : "—"}</p>
               </div>
             </Card>
             {FX_CODES.map((c) => (
@@ -527,10 +545,12 @@ export default function WalletPage() {
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="text-lg font-bold tabular-nums">{formatCurrency(fxBalances[c] ?? 0, c)}</p>
-                    <p className="text-xs text-muted-foreground tabular-nums">
-                      ≈ {formatKRW((fxBalances[c] ?? 0) * (c === "USD" ? usdRate : krwPerUnit(c)))}
-                    </p>
+                    <p className="text-lg font-bold tabular-nums">{balanceLoaded ? formatCurrency(fxBalances[c] ?? 0, c) : "—"}</p>
+                    {balanceLoaded && (
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        ≈ {formatKRW((fxBalances[c] ?? 0) * (c === "USD" ? usdRate : krwPerUnit(c)))}
+                      </p>
+                    )}
                   </div>
                 </div>
                 {c === "USD" && usdProfit && (
@@ -573,6 +593,9 @@ export default function WalletPage() {
                 <TabsTrigger value="transfer">이체</TabsTrigger>
               </TabsList>
             </div>
+            {!historyLoaded && !loading && (
+              <LoadFailed message="거래 내역을 잠시 불러오지 못했어요." onRetry={fetchData} />
+            )}
             <TabsContent value="all" className="mt-2 divide-y divide-border">
               {transactions.map((t) => (
                 <TransactionRow key={t.id} tx={t} />
