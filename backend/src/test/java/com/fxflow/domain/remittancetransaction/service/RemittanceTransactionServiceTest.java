@@ -36,6 +36,7 @@ import com.fxflow.domain.userlimitusage.repository.UserAnnualUsageRepository;
 import com.fxflow.global.exception.BusinessException;
 import com.fxflow.global.fx.ExchangeRateProvider;
 import com.fxflow.global.fx.FxRateSnapshot;
+import com.fxflow.global.util.KstClock;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -555,7 +556,7 @@ class RemittanceTransactionServiceTest {
         RemittanceQuoteSnapshot quote = createQuote();
         RemittanceTransaction existingTransaction = createPendingTransaction(userId, transferId);
         VirtualAccount existingVirtualAccount =
-                createVirtualAccount(userId, transferId, LocalDateTime.now().plusMinutes(30));
+                createVirtualAccount(userId, transferId, KstClock.now().plusMinutes(30));
 
         when(remittanceTransactionRepository.findByIdempotencyKey(idempotencyKey))
                 .thenReturn(Optional.of(existingTransaction));
@@ -648,7 +649,7 @@ class RemittanceTransactionServiceTest {
         Long transferId = 10L;
         Long sourceMockAccountId = 30L;
         RemittanceTransaction remittanceTransaction = createPendingTransaction(userId, transferId);
-        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, LocalDateTime.now().plusMinutes(30));
+        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, KstClock.now().plusMinutes(30));
 
         when(remittanceTransactionRepository.findByIdForUpdate(transferId))
                 .thenReturn(Optional.of(remittanceTransaction));
@@ -757,8 +758,8 @@ class RemittanceTransactionServiceTest {
         Long userId = 1L;
         Long transferId = 10L;
         RemittanceTransaction remittanceTransaction = createPendingTransaction(userId, transferId);
-        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, LocalDateTime.now().plusMinutes(30));
-        virtualAccount.pay(LocalDateTime.now());
+        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, KstClock.now().plusMinutes(30));
+        virtualAccount.pay(KstClock.now());
 
         when(remittanceTransactionRepository.findByIdForUpdate(transferId))
                 .thenReturn(Optional.of(remittanceTransaction));
@@ -782,7 +783,7 @@ class RemittanceTransactionServiceTest {
         Long userId = 1L;
         Long transferId = 10L;
         RemittanceTransaction remittanceTransaction = createPendingTransaction(userId, transferId);
-        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, LocalDateTime.now().minusMinutes(1));
+        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, KstClock.now().minusMinutes(1));
 
         when(remittanceTransactionRepository.findByIdForUpdate(transferId))
                 .thenReturn(Optional.of(remittanceTransaction));
@@ -807,7 +808,7 @@ class RemittanceTransactionServiceTest {
         Long transferId = 10L;
         int currentYear = LocalDate.now(ZoneId.of("Asia/Seoul")).getYear();
         RemittanceTransaction remittanceTransaction = createPendingTransaction(userId, transferId);
-        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, LocalDateTime.now().plusMinutes(30));
+        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, KstClock.now().plusMinutes(30));
         UserAnnualUsage annualUsage = createAnnualUsage(
                 userId,
                 currentYear,
@@ -847,7 +848,7 @@ class RemittanceTransactionServiceTest {
                 "createdAt",
                 LocalDateTime.of(reservedYear, 12, 31, 23, 50)
         );
-        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, LocalDateTime.now().plusMinutes(30));
+        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, KstClock.now().plusMinutes(30));
         UserAnnualUsage annualUsage = createAnnualUsage(
                 userId,
                 reservedYear,
@@ -899,7 +900,7 @@ class RemittanceTransactionServiceTest {
         // given
         Long userId = 1L;
         Long transferId = 10L;
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = KstClock.now();
         int reservedYear = LocalDate.now(ZoneId.of("Asia/Seoul")).getYear();
         RemittanceTransaction remittanceTransaction = createPendingTransaction(userId, transferId);
         VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, now.minusMinutes(1));
@@ -949,7 +950,7 @@ class RemittanceTransactionServiceTest {
                 "KRW",
                 new BigDecimal("1350.00000000"),
                 new BigDecimal("0.001"),
-                LocalDateTime.now()
+                KstClock.now()
         );
     }
 
@@ -999,7 +1000,7 @@ class RemittanceTransactionServiceTest {
         Long transferId = 10L;
         RemittanceTransaction remittanceTransaction = createPendingTransaction(userId, transferId);
         Recipient recipient = createRecipient(userId);
-        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, LocalDateTime.now().plusMinutes(30));
+        VirtualAccount virtualAccount = createVirtualAccount(userId, transferId, KstClock.now().plusMinutes(30));
 
         when(remittanceTransactionRepository.findByIdAndUserId(transferId, userId))
                 .thenReturn(Optional.of(remittanceTransaction));
@@ -1246,7 +1247,7 @@ class RemittanceTransactionServiceTest {
                 new BigDecimal("1010000.00"),
                 "REMITTANCE",
                 "JNL-TEST-FUND",
-                LocalDateTime.now().minusMinutes(10),
+                KstClock.now().minusMinutes(10),
                 expiredAt
         );
     }

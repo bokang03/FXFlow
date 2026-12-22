@@ -6,6 +6,7 @@ import com.fxflow.domain.mockbankaccount.exception.KycCodeMismatchException;
 import com.fxflow.domain.mockbankaccount.repository.KycVerificationRepository;
 import com.fxflow.domain.user.entity.User;
 import com.fxflow.domain.user.repository.UserRepository;
+import com.fxflow.global.util.KstClock;
 import com.fxflow.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,7 +15,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -57,7 +57,7 @@ class KycVerifyConcurrencyTest extends AbstractIntegrationTest {
         verification = kycVerificationRepository.save(
                 KycVerification.create(
                         testUser, BANK_NAME, ACCOUNT_NUMBER, HOLDER_NAME, CORRECT_CODE,
-                        LocalDateTime.now().plusMinutes(5)
+                        KstClock.now().plusMinutes(5)
                 )
         );
     }

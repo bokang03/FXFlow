@@ -8,6 +8,7 @@ import com.fxflow.domain.fxrate.repository.FxRateRepository;
 import com.fxflow.domain.fxrate.exception.FxRateErrorCode;
 import com.fxflow.global.exception.BusinessException;
 import com.fxflow.global.fx.FxRateSnapshot;
+import com.fxflow.global.util.KstClock;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -138,7 +139,7 @@ class FxRateQueryServiceTest {
         org.mockito.Mockito.verify(fxRateRepository)
                 .findFirstByBaseCurrencyAndQuoteCurrencyAndFetchedAtLessThanEqualOrderByFetchedAtDesc(
                         eq("USD"), eq("KRW"), targetCaptor.capture());
-        assertThat(targetCaptor.getValue()).isEqualTo(LocalDate.now().minusDays(1).atTime(15, 30));
+        assertThat(targetCaptor.getValue()).isEqualTo(LocalDate.now(KstClock.ZONE).minusDays(1).atTime(15, 30));
     }
 
     @Test
