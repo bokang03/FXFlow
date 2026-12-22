@@ -40,6 +40,11 @@ public interface RemittanceTransactionRepository extends JpaRepository<Remittanc
      */
     Optional<RemittanceTransaction> findByIdempotencyKey(String idempotencyKey);
 
+    /**
+     * 견적이 이미 송금 주문에 사용되었는지 확인한다.
+     */
+    boolean existsByQuoteId(String quoteId);
+
     List<RemittanceTransaction> findAllByJournalIdIn(List<String> journalIds);
 
     /**

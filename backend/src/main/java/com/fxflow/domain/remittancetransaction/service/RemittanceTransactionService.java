@@ -180,6 +180,9 @@ public class RemittanceTransactionService {
     ) {
         validateIdempotencyKey(idempotencyKey);
 
+        // 멱등 키를 확인하기 전에 잠가야, 같은 키의 동시 요청이 뒤따라와 먼저 만들어진 주문을 볼 수 있다.
+        int limitYear = lockAnnualUsage(userId);
+
         RemittanceTransaction existingTransaction = remittanceTransactionRepository
                 .findByIdempotencyKey(idempotencyKey)
                 .orElse(null);
@@ -187,11 +190,18 @@ public class RemittanceTransactionService {
             if (!existingTransaction.getUserId().equals(userId)) {
                 throw new BusinessException(RemittanceTransactionErrorCode.IDEMPOTENCY_KEY_CONFLICT);
             }
-            RemittanceQuoteSnapshot quote = remittanceQuoteProvider.getQuote(request.quoteId());
-            validateSameIdempotencyRequest(existingTransaction, quote);
+            // 같은 견적이면 동일 요청이 확실하므로, 견적이 만료된 뒤의 재시도에도 기존 주문을 돌려준다.
+            if (!request.quoteId().equals(existingTransaction.getQuoteId())) {
+                RemittanceQuoteSnapshot quote = remittanceQuoteProvider.getQuote(request.quoteId());
+                validateSameIdempotencyRequest(existingTransaction, quote);
+            }
 
             VirtualAccount existingVirtualAccount = getVirtualAccount(existingTransaction.getId());
             return RemittanceTransactionCreateResponse.of(existingTransaction, existingVirtualAccount);
+        }
+
+        if (remittanceTransactionRepository.existsByQuoteId(request.quoteId())) {
+            throw new BusinessException(RemittanceTransactionErrorCode.QUOTE_ALREADY_USED);
         }
 
         RemittanceQuoteSnapshot quote = remittanceQuoteProvider.getQuote(request.quoteId());
@@ -203,7 +213,7 @@ public class RemittanceTransactionService {
 
         // 송금 주문 생성(PENDING) 시점에 연간 한도를 선점한다.
         // TRF-09는 조회만 담당하고, 실제 한도 정합성은 주문 생성 트랜잭션에서 보장한다.
-        reserveAnnualRemittanceLimit(userId, quote.amountUsd());
+        reserveAnnualRemittanceLimit(userId, limitYear, quote.amountUsd());
 
         RemittanceTransaction remittanceTransaction = RemittanceTransaction.create(
                 userId,
@@ -230,6 +240,7 @@ public class RemittanceTransactionService {
                 idempotencyKey,
                 LedgerEntry.generateJournalId()
         );
+        remittanceTransaction.assignQuote(request.quoteId());
 
         RemittanceTransaction savedTransaction = remittanceTransactionRepository.save(remittanceTransaction);
 
@@ -403,6 +414,16 @@ public class RemittanceTransactionService {
     }
 
     /**
+     * 같은 사용자의 송금 주문 생성을 직렬화하기 위해 올해 한도 사용량 row를 잠그고, 그 연도를 반환한다.
+     */
+    private int lockAnnualUsage(Long userId) {
+        int currentYear = LocalDate.now(ZoneId.of("Asia/Seoul")).getYear();
+        ensureAnnualUsageExists(userId, currentYear);
+        userAnnualUsageRepository.findByUserIdAndYearForUpdate(userId, currentYear);
+        return currentYear;
+    }
+
+    /**
      * 송금 주문 생성 시점에 연간 송금 한도를 선점한다.
      *
      * 정책:
@@ -410,15 +431,12 @@ public class RemittanceTransactionService {
      * - 같은 유저/연도 사용량 row를 조건부 UPDATE로 갱신해 동시 주문의 한도 초과를 막는다.
      * - 이후 CANCELED / FAILED / EXPIRED 상태가 구현되면 선점한 한도를 복구해야 한다.
      */
-    private void reserveAnnualRemittanceLimit(Long userId, BigDecimal amountUsd) {
-        int currentYear = LocalDate.now(ZoneId.of("Asia/Seoul")).getYear();
+    private void reserveAnnualRemittanceLimit(Long userId, int year, BigDecimal amountUsd) {
         BigDecimal annualLimitUsd = getLimitAmount(LimitType.ANNUAL_REMITTANCE);
-
-        ensureAnnualUsageExists(userId, currentYear);
 
         int updatedCount = userAnnualUsageRepository.reserveAnnualLimit(
                 userId,
-                currentYear,
+                year,
                 amountUsd,
                 annualLimitUsd
         );

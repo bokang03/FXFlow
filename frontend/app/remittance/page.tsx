@@ -32,6 +32,7 @@ import {
   remittanceFee,
   type CurrencyCode,
 } from "@/lib/fx-data"
+import { useIdempotencyKey } from "@/lib/idempotency"
 import { cn } from "@/lib/utils"
 import { apiRequest } from "@/lib/api"
 import { useRequireKyc } from "@/lib/use-require-kyc"
@@ -47,14 +48,6 @@ const REASON_TO_API: Record<string, string> = {
   여행경비: "LIVING_EXPENSES",
   투자: "ETC",
   기타: "ETC",
-}
-
-function createIdempotencyKey() {
-  if (typeof crypto !== "undefined" && crypto.randomUUID) {
-    return crypto.randomUUID()
-  }
-
-  return Math.random().toString(36).substring(2) + Date.now().toString(36)
 }
 
 function countDigitsBeforeCursor(value: string, cursorPosition: number | null) {
@@ -115,6 +108,7 @@ export default function RemittancePage() {
   const [loadingRecipients, setLoadingRecipients] = useState(true)
   const [loadingQuote, setLoadingQuote] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const idempotencyKeyFor = useIdempotencyKey()
   const [deletingRecipient, setDeletingRecipient] = useState(false)
   const [quote, setQuote] = useState<QuoteResponse | null>(null)
   const [quoteSessionExpiresAt, setQuoteSessionExpiresAt] = useState<string | null>(null)
@@ -444,7 +438,6 @@ export default function RemittancePage() {
 
     setSubmitting(true)
     try {
-      const idempotencyKey = createIdempotencyKey()
       const response = await apiRequest<CreateTransferResponse>(
         "POST",
         "/api/v1/transfers",
@@ -453,7 +446,7 @@ export default function RemittancePage() {
           reason: REASON_TO_API[reason] ?? "ETC",
           reasonDetail: reasonDetail.trim() || reason,
         },
-        { "Idempotency-Key": idempotencyKey }
+        { "Idempotency-Key": idempotencyKeyFor(currentQuote.quoteId) }
       )
       toast.success("해외송금이 신청되었습니다.")
       router.push(`/remittance/${response.transferId}`)

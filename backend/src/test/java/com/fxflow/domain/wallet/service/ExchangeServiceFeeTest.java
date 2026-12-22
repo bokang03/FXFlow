@@ -101,7 +101,7 @@ class ExchangeServiceFeeTest {
         ArgumentCaptor<ExchangeTransaction> captor = ArgumentCaptor.forClass(ExchangeTransaction.class);
 
         // when
-        exchangeService.exchange(userId, request);
+        exchangeService.exchange(userId, request, "idem-key");
 
         // then
         verify(exchangeTransactionRepository).save(captor.capture());
