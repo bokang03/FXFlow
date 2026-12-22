@@ -49,8 +49,13 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -113,15 +118,28 @@ public class RemittanceTransactionService {
     /**
      * 로그인한 사용자의 해외송금 내역 목록을 최신순으로 조회한다.
      */
-    public RemittanceTransactionPageResponse getTransfers(Long userId, int page, int size) {
-        PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
-        Page<RemittanceTransaction> remittanceTransactions =
-                remittanceTransactionRepository.findByUserId(userId, pageRequest);
+    public RemittanceTransactionPageResponse getTransfers(
+            Long userId,
+            List<TransferStatus> statuses,
+            LocalDate from,
+            LocalDate to,
+            int page,
+            int size
+    ) {
+        PageRequest pageRequest = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
+        Page<RemittanceTransaction> remittanceTransactions = remittanceTransactionRepository.findHistory(
+                userId,
+                statuses == null || statuses.isEmpty() ? EnumSet.allOf(TransferStatus.class) : statuses,
+                from != null ? from.atStartOfDay() : null,
+                to != null ? to.plusDays(1).atStartOfDay() : null,
+                pageRequest
+        );
 
+        Map<Long, Recipient> recipients = getRecipientsForHistory(remittanceTransactions.getContent());
         List<RemittanceTransactionSummaryResponse> data = remittanceTransactions
                 .map(remittanceTransaction -> RemittanceTransactionSummaryResponse.from(
                         remittanceTransaction,
-                        getRecipientForHistory(remittanceTransaction.getRecipientId())
+                        recipients.get(remittanceTransaction.getRecipientId())
                 ))
                 .toList();
 
@@ -472,6 +490,22 @@ public class RemittanceTransactionService {
     private Recipient getRecipientForHistory(Long recipientId) {
         return recipientRepository.findById(recipientId)
                 .orElseThrow(() -> new BusinessException(RecipientErrorCode.RECIPIENT_NOT_FOUND));
+    }
+
+    /**
+     * 목록에 필요한 수취인을 한 번의 쿼리로 조회한다.
+     */
+    private Map<Long, Recipient> getRecipientsForHistory(List<RemittanceTransaction> remittanceTransactions) {
+        Set<Long> recipientIds = remittanceTransactions.stream()
+                .map(RemittanceTransaction::getRecipientId)
+                .collect(Collectors.toSet());
+        Map<Long, Recipient> recipients = recipientRepository.findAllById(recipientIds).stream()
+                .collect(Collectors.toMap(Recipient::getId, Function.identity()));
+
+        if (!recipients.keySet().containsAll(recipientIds)) {
+            throw new BusinessException(RecipientErrorCode.RECIPIENT_NOT_FOUND);
+        }
+        return recipients;
     }
 
     /**

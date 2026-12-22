@@ -1,7 +1,7 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
-import { getAdminTransactions, AdminTransactionPageResponse } from "@/lib/api"
+import { getAdminTransactions, type AdminTransactionItem } from "@/lib/api"
+import { usePagedQuery } from "@/hooks/use-paged-query"
 
 export function useAdminTransactions(params: {
   page: number
@@ -9,24 +9,29 @@ export function useAdminTransactions(params: {
   from: string
   to: string
 }) {
-  const [data, setData] = useState<AdminTransactionPageResponse | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
   const { page, size, from, to } = params
 
-  const fetch = useCallback(() => {
-    setLoading(true)
-    setError(null)
-    getAdminTransactions({ page, size, from: from || undefined, to: to || undefined })
-      .then(setData)
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "조회 실패"))
-      .finally(() => setLoading(false))
-  }, [page, size, from, to])
+  const { items, total, loading, isPlaceholder, error, retry } = usePagedQuery<AdminTransactionItem>({
+    filterKey: [size, from, to].join("|"),
+    page,
+    pageSize: size,
+    fetchPage: async (targetPage) => {
+      const res = await getAdminTransactions({
+        page: targetPage,
+        size,
+        from: from || undefined,
+        to: to || undefined,
+      })
+      return { items: res.data, total: res.totalElements }
+    },
+  })
 
-  useEffect(() => {
-    fetch()
-  }, [fetch])
-
-  return { data, loading, error, refetch: fetch }
+  return {
+    items,
+    totalPages: Math.max(1, Math.ceil(total / size)),
+    loading,
+    isPlaceholder,
+    error: error ? (error instanceof Error ? error.message : "조회 실패") : null,
+    retry,
+  }
 }

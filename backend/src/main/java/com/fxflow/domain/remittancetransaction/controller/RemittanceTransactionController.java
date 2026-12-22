@@ -3,6 +3,7 @@ package com.fxflow.domain.remittancetransaction.controller;
 import com.fxflow.domain.remittancetransaction.dto.request.RemittanceTransactionCreateRequest;
 import com.fxflow.domain.remittancetransaction.dto.request.RemittanceTransactionQuoteRequest;
 import com.fxflow.domain.remittancetransaction.dto.response.*;
+import com.fxflow.domain.remittancetransaction.enums.TransferStatus;
 import com.fxflow.domain.remittancetransaction.service.RemittanceTransactionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -10,6 +11,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDate;
+import java.util.List;
 
 @RestController
 @RequiredArgsConstructor
@@ -30,16 +34,19 @@ public class RemittanceTransactionController {
     }
 
     /**
-     * 로그인한 사용자의 해외송금 내역 목록을 조회한다.
+     * 로그인한 사용자의 해외송금 내역 목록을 조회한다. status는 여러 개를 함께 지정할 수 있다.
      */
     @GetMapping("/transfers")
     public ResponseEntity<RemittanceTransactionPageResponse> getTransfers(
             @AuthenticationPrincipal Long userId,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) List<TransferStatus> status,
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to
     ) {
         RemittanceTransactionPageResponse response =
-                remittanceTransactionService.getTransfers(userId, page, size);
+                remittanceTransactionService.getTransfers(userId, status, from, to, page, size);
 
         return ResponseEntity.ok(response);
     }
