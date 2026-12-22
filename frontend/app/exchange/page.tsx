@@ -254,7 +254,7 @@ export default function ExchangePage() {
                   {toCurrency}
                 </span>
                 <p className="flex-1 text-right text-2xl font-bold tabular-nums">
-                  {formatCurrency(received, toCurrency)}
+                  {readOnly ? "—" : formatCurrency(received, toCurrency)}
                 </p>
               </div>
             </div>
@@ -311,12 +311,12 @@ export default function ExchangePage() {
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">적용 환율</dt>
                 <dd className="font-medium tabular-nums">
-                  {loadingQuote ? (
+                  {readOnly ? (
+                    "—"
+                  ) : loadingQuote ? (
                     "계산 중..."
                   ) : quoteError ? (
                     <span className="text-destructive text-xs">{quoteError}</span>
-                  ) : readOnly ? (
-                    "—"
                   ) : appliedRate > 0 ? (
                     `₩${appliedRate.toLocaleString("ko-KR", { maximumFractionDigits: 2 })} / USD`
                   ) : (
@@ -339,7 +339,7 @@ export default function ExchangePage() {
               </div>
               <div className="flex justify-between">
                 <dt className="font-semibold text-primary">받는 금액</dt>
-                <dd className="font-bold tabular-nums text-primary">{formatCurrency(received, toCurrency)}</dd>
+                <dd className="font-bold tabular-nums text-primary">{readOnly ? "—" : formatCurrency(received, toCurrency)}</dd>
               </div>
             </dl>
           </Card>
